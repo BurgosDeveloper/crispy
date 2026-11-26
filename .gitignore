@@ -23,6 +23,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # custom additions
+server.log
 export/
 server/node_modules/
 .expo/
