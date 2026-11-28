@@ -142,6 +142,160 @@ async function runExhaustiveFilterAndAccountingTest() {
     assert(rp2.status === 200 && dp2.every(o => o.status === 'cancelado'), 'Filtro paymentStatus="cancelado"', `${dp2.length} órdenes`);
 
     // -------------------------------------------------------------
+    // PRUEBA 5B: FILTRO POR MÉTODO DE PAGO (INCLUYE MIXTO, CRÉDITO Y SEPARACIÓN PAGO VS VUELTO)
+    // -------------------------------------------------------------
+    console.log('\n🔍 5B. PROBANDO FILTROS POR MÉTODO DE PAGO:');
+
+    const normalizePm = (m) =>
+      String(m || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+    const getRealPaidRows = (ord) =>
+      (ord.paymentHistory || []).filter(
+        (p) =>
+          p.entryType !== 'change' &&
+          ((p.amountPaidUSD || 0) > 0 ||
+            (p.cashTenderedUSD || 0) > 0 ||
+            (p.cashTenderedCOP || 0) > 0 ||
+            (p.cashTenderedBs || 0) > 0)
+      );
+
+    const orderMatchesPm = (ord, targetPm) => {
+      const norm = normalizePm(targetPm);
+      const realPaid = getRealPaidRows(ord);
+      if (norm === 'mixto') {
+        const distinctMethods = new Set(realPaid.map((p) => normalizePm(p.paymentMethod)).filter(Boolean));
+        return normalizePm(ord.paymentMethod) === 'mixto' || distinctMethods.size > 1;
+      }
+      if (norm === 'credito') {
+        return (
+          ord.paymentStatus === 'credito' ||
+          normalizePm(ord.paymentMethod) === 'credito' ||
+          (ord.paymentHistory || []).some((p) => normalizePm(p.paymentMethod) === 'credito')
+        );
+      }
+      if ((ord.paymentHistory || []).length > 0) {
+        return realPaid.some((p) => normalizePm(p.paymentMethod) === norm);
+      }
+      return normalizePm(ord.paymentMethod) === norm;
+    };
+
+    const rBaseline = await fetch(`${BASE_URL}?limit=500`);
+    const baselineOrders = await rBaseline.json();
+    assert(rBaseline.status === 200 && Array.isArray(baselineOrders), 'Carga base para validar métodos de pago', `${baselineOrders.length} órdenes`);
+
+    const individualMethods = [
+      'Efectivo USD',
+      'Efectivo COP',
+      'Binance',
+      'Zelle',
+      'Bancolombia',
+      'Nequi',
+      'Pago Móvil',
+      'Tarjeta de Débito',
+      'Tarjeta de Crédito',
+    ];
+
+    for (const method of individualMethods) {
+      const rm = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent(method)}&limit=500`);
+      const dm = await rm.json();
+      const expectedIds = baselineOrders.filter((o) => orderMatchesPm(o, method)).map((o) => o.id).sort();
+      const actualIds = Array.isArray(dm) ? dm.map((o) => o.id).sort() : [];
+      const exactMatch =
+        rm.status === 200 &&
+        JSON.stringify(actualIds) === JSON.stringify(expectedIds) &&
+        dm.every((o) => orderMatchesPm(o, method));
+      assert(exactMatch, `Filtro paymentMethod="${method}"`, `${actualIds.length} órdenes`);
+    }
+
+    // Insensibilidad a tildes y mayúsculas
+    const accentPairs = [
+      ['Pago Móvil', 'Pago Movil'],
+      ['Tarjeta de Débito', 'Tarjeta de Debito'],
+      ['Tarjeta de Crédito', 'Tarjeta de Credito'],
+      ['Crédito', 'credito'],
+    ];
+    for (const [withAccent, withoutAccent] of accentPairs) {
+      const ra = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent(withAccent)}&limit=500`);
+      const rb = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent(withoutAccent)}&limit=500`);
+      const da = await ra.json();
+      const db = await rb.json();
+      const idsA = da.map((o) => o.id).sort();
+      const idsB = db.map((o) => o.id).sort();
+      assert(
+        ra.status === 200 && rb.status === 200 && JSON.stringify(idsA) === JSON.stringify(idsB),
+        `Insensibilidad a tildes/mayúsculas: "${withAccent}" === "${withoutAccent}"`,
+        `${idsA.length} órdenes`
+      );
+    }
+
+    // Separación estricta pago vs vuelto (ej. pagada SOLO en Efectivo USD con vuelto en Efectivo COP)
+    const usdPayCopChangeOrders = baselineOrders.filter((o) => {
+      const realMethods = new Set(getRealPaidRows(o).map((p) => p.paymentMethod));
+      const changeMethods = new Set((o.paymentHistory || []).filter((p) => p.entryType === 'change').map((p) => p.paymentMethod));
+      return realMethods.size === 1 && realMethods.has('Efectivo USD') && !realMethods.has('Efectivo COP') && changeMethods.has('Efectivo COP');
+    });
+    if (usdPayCopChangeOrders.length > 0) {
+      const rUsd = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent('Efectivo USD')}&limit=500`);
+      const dUsd = await rUsd.json();
+      const rCop = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent('Efectivo COP')}&limit=500`);
+      const dCop = await rCop.json();
+      const rMixto = await fetch(`${BASE_URL}?paymentMethod=Mixto&limit=500`);
+      const dMixto = await rMixto.json();
+
+      const usdSet = new Set(dUsd.map((o) => o.id));
+      const copSet = new Set(dCop.map((o) => o.id));
+      const mixtoSet = new Set(dMixto.map((o) => o.id));
+
+      const separationOk = usdPayCopChangeOrders.every(
+        (o) => usdSet.has(o.id) && !copSet.has(o.id) && !mixtoSet.has(o.id)
+      );
+      assert(
+        separationOk,
+        'Separación pago vs vuelto: pagada en Efectivo USD con vuelto en Efectivo COP no se filtra como COP ni Mixto',
+        `${usdPayCopChangeOrders.length} orden(es) auditada(s)`
+      );
+    }
+
+    // Filtro Mixto
+    const rMixto = await fetch(`${BASE_URL}?paymentMethod=Mixto&limit=500`);
+    const dMixto = await rMixto.json();
+    const expectedMixtoIds = baselineOrders.filter((o) => orderMatchesPm(o, 'Mixto')).map((o) => o.id).sort();
+    const actualMixtoIds = dMixto.map((o) => o.id).sort();
+    assert(
+      rMixto.status === 200 && JSON.stringify(actualMixtoIds) === JSON.stringify(expectedMixtoIds) && dMixto.every((o) => orderMatchesPm(o, 'Mixto')),
+      'Filtro paymentMethod="Mixto" (múltiples métodos de pago reales)',
+      `${actualMixtoIds.length} órdenes`
+    );
+
+    // Filtro Crédito
+    const rCred = await fetch(`${BASE_URL}?paymentMethod=${encodeURIComponent('Crédito')}&limit=500`);
+    const dCred = await rCred.json();
+    const expectedCredIds = baselineOrders.filter((o) => orderMatchesPm(o, 'Crédito')).map((o) => o.id).sort();
+    const actualCredIds = dCred.map((o) => o.id).sort();
+    assert(
+      rCred.status === 200 && JSON.stringify(actualCredIds) === JSON.stringify(expectedCredIds) && dCred.every((o) => orderMatchesPm(o, 'Crédito')),
+      'Filtro paymentMethod="Crédito"',
+      `${actualCredIds.length} órdenes`
+    );
+
+    // Filtro "all" y método inexistente
+    const rPmAll = await fetch(`${BASE_URL}?paymentMethod=all&limit=500`);
+    const dPmAll = await rPmAll.json();
+    assert(
+      rPmAll.status === 200 && dPmAll.length === baselineOrders.length,
+      'Filtro paymentMethod="all" retorna todas las órdenes',
+      `${dPmAll.length} órdenes`
+    );
+
+    const rPmNone = await fetch(`${BASE_URL}?paymentMethod=MetodoInexistente&limit=500`);
+    const dPmNone = await rPmNone.json();
+    assert(rPmNone.status === 200 && Array.isArray(dPmNone) && dPmNone.length === 0, 'Filtro método inexistente devuelve [] limpio', '0 órdenes');
+
+    // -------------------------------------------------------------
     // PRUEBA 6: COMBINACIÓN DE MÚLTIPLES FILTROS SIMULTÁNEOS
     // -------------------------------------------------------------
     console.log('\n🔍 6. PROBANDO FILTROS COMBINADOS:');
@@ -150,6 +304,21 @@ async function runExhaustiveFilterAndAccountingTest() {
     const dComb = await rComb.json();
     const combOk = rComb.status === 200 && dComb.every(o => o.type === 'mesa' && o.paymentStatus === 'pagado');
     assert(combOk, 'Filtro combinado: Mesa + Pagada + Rango Septiembre', `${dComb.length} órdenes coincidentes`);
+
+    const rCombPm = await fetch(`${BASE_URL}?type=mesa&paymentMethod=${encodeURIComponent('Efectivo USD')}&paymentStatus=pagado&limit=500`);
+    const dCombPm = await rCombPm.json();
+    const expectedCombPmIds = baselineOrders
+      .filter((o) => o.type === 'mesa' && o.paymentStatus === 'pagado' && o.status !== 'cancelado' && orderMatchesPm(o, 'Efectivo USD'))
+      .map((o) => o.id)
+      .sort();
+    const actualCombPmIds = dCombPm.map((o) => o.id).sort();
+    assert(
+      rCombPm.status === 200 &&
+        JSON.stringify(actualCombPmIds) === JSON.stringify(expectedCombPmIds) &&
+        dCombPm.every((o) => o.type === 'mesa' && o.paymentStatus === 'pagado' && orderMatchesPm(o, 'Efectivo USD')),
+      'Filtro combinado: Mesa + Método Efectivo USD + Pagada',
+      `${actualCombPmIds.length} órdenes coincidentes`
+    );
 
     // -------------------------------------------------------------
     // PRUEBA 7: INTEGRIDAD Y COMPLETITUD DE DATOS RETORNADOS
@@ -225,7 +394,7 @@ async function runExhaustiveFilterAndAccountingTest() {
     console.error('Error durante la batería de pruebas:', err);
   } finally {
     server.close(() => {
-      process.exit(0);
+      process.exit(passedTests === totalTests ? 0 : 1);
     });
   }
 }

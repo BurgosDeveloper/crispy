@@ -117,6 +117,7 @@ interface AppContextType {
     orderNumber?: string;
     search?: string;
     type?: string;
+    paymentMethod?: string;
     paymentStatus?: string;
     limit?: number;
   }) => Promise<Order[]>;
@@ -826,6 +827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     orderNumber?: string;
     search?: string;
     type?: string;
+    paymentMethod?: string;
     paymentStatus?: string;
     limit?: number;
   }): Promise<Order[]> => {
@@ -836,6 +838,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (filters.orderNumber) params.set('orderNumber', filters.orderNumber);
       if (filters.search) params.set('search', filters.search);
       if (filters.type && filters.type !== 'all') params.set('type', filters.type);
+      if (filters.paymentMethod && filters.paymentMethod !== 'all') {
+        params.set('paymentMethod', filters.paymentMethod);
+      }
       if (filters.paymentStatus && filters.paymentStatus !== 'all') params.set('paymentStatus', filters.paymentStatus);
       if (filters.limit) params.set('limit', String(filters.limit));
 

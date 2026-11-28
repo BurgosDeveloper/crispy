@@ -60,7 +60,7 @@ module.exports = function(io) {
 
   router.get('/historico-search', requireRole('caja', 'admin'), async (req, res) => {
     try {
-      const { from, to, orderNumber, search, type, paymentStatus, limit = 100 } = req.query;
+      const { from, to, orderNumber, search, type, paymentMethod, paymentStatus, limit = 100 } = req.query;
 
       const conditions = [];
       const params = [];
@@ -105,6 +105,54 @@ module.exports = function(io) {
       if (type && type !== 'all') {
         params.push(type);
         conditions.push(`orders.type = $${params.length}`);
+      }
+
+      // 4b. Filtro por Método de Pago (evaluando pagos reales en order_payments, excluyendo vueltos/change)
+      if (paymentMethod && String(paymentMethod).trim()) {
+        const normalizedPm = String(paymentMethod)
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+
+        if (normalizedPm !== 'all' && normalizedPm !== 'todos') {
+          const paymentRowPredicate = `(COALESCE(op.amount_paid_usd, 0) > 0 OR COALESCE(op.cash_tendered_usd, 0) > 0 OR COALESCE(op.cash_tendered_cop, 0) > 0 OR COALESCE(op.cash_tendered_bs, 0) > 0)`;
+          if (normalizedPm === 'mixto') {
+            conditions.push(`(
+              translate(LOWER(TRIM(COALESCE(orders.payment_method, ''))), 'áéíóúü', 'aeiouu') = 'mixto'
+              OR (
+                SELECT COUNT(DISTINCT translate(LOWER(TRIM(op.payment_method)), 'áéíóúü', 'aeiouu'))
+                FROM order_payments op
+                WHERE op.order_id = orders.id AND ${paymentRowPredicate}
+              ) > 1
+            )`);
+          } else if (normalizedPm === 'credito') {
+            conditions.push(`(
+              orders.payment_status = 'credito'
+              OR translate(LOWER(TRIM(COALESCE(orders.payment_method, ''))), 'áéíóúü', 'aeiouu') = 'credito'
+              OR EXISTS (
+                SELECT 1 FROM order_payments op
+                WHERE op.order_id = orders.id
+                  AND translate(LOWER(TRIM(op.payment_method)), 'áéíóúü', 'aeiouu') = 'credito'
+              )
+            )`);
+          } else {
+            params.push(normalizedPm);
+            const pmIdx = params.length;
+            conditions.push(`(
+              EXISTS (
+                SELECT 1 FROM order_payments op
+                WHERE op.order_id = orders.id
+                  AND ${paymentRowPredicate}
+                  AND translate(LOWER(TRIM(op.payment_method)), 'áéíóúü', 'aeiouu') = $${pmIdx}
+              )
+              OR (
+                NOT EXISTS (SELECT 1 FROM order_payments op2 WHERE op2.order_id = orders.id)
+                AND translate(LOWER(TRIM(COALESCE(orders.payment_method, ''))), 'áéíóúü', 'aeiouu') = $${pmIdx}
+              )
+            )`);
+          }
+        }
       }
 
       // 5. Filtro por Estado de Pago / Cancelado

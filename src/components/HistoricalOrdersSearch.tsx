@@ -56,6 +56,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
   const [orderNumber, setOrderNumber] = useState<string>('');
   const [searchText, setSearchText] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<string>('all');
 
   // Results & UI state
@@ -128,6 +129,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
         orderNumber: orderNumber.trim() || undefined,
         search: searchText.trim() || undefined,
         type: typeFilter,
+        paymentMethod: paymentMethodFilter,
         paymentStatus: paymentStatusFilter,
         limit: 150,
       });
@@ -144,6 +146,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
     setOrderNumber('');
     setSearchText('');
     setTypeFilter('all');
+    setPaymentMethodFilter('all');
     setPaymentStatusFilter('all');
     handlePreset('7dias');
     setResults([]);
@@ -272,84 +275,111 @@ export const HistoricalOrdersSearch: React.FC = () => {
         </div>
 
         {/* Formulario de Filtros */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end pt-1">
-          {/* Fecha Inicio */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Desde Fecha/Hora</label>
-            <input
-              type="datetime-local"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
-            />
+        <div className="space-y-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            {/* Fecha Inicio */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Desde Fecha/Hora</label>
+              <input
+                type="datetime-local"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
+              />
+            </div>
+
+            {/* Fecha Fin */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Hasta Fecha/Hora</label>
+              <input
+                type="datetime-local"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
+              />
+            </div>
+
+            {/* Número de Comanda */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">N° Comanda</label>
+              <input
+                type="text"
+                placeholder="Ej: #3, 58, 120"
+                value={orderNumber}
+                onChange={(e) => setOrderNumber(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
+              />
+            </div>
+
+            {/* Cliente / Deudor / Notas */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Cliente / Deudor</label>
+              <input
+                type="text"
+                placeholder="Nombre o referencia..."
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
+              />
+            </div>
           </div>
 
-          {/* Fecha Fin */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Hasta Fecha/Hora</label>
-            <input
-              type="datetime-local"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
-            />
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            {/* Tipo de Servicio */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Tipo de Servicio</label>
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
+              >
+                <option value="all">Todos los Servicios</option>
+                <option value="mesa">🍽️ Salón (Mesas)</option>
+                <option value="delivery">🛵 Delivery</option>
+                <option value="pickup">🛍️ PickUp (Llevar)</option>
+                <option value="credito">🤝 Crédito</option>
+              </select>
+            </div>
 
-          {/* Número de Comanda */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">N° Comanda</label>
-            <input
-              type="text"
-              placeholder="Ej: #3, 58, 120"
-              value={orderNumber}
-              onChange={(e) => setOrderNumber(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
-            />
-          </div>
+            {/* Método de Pago */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Método de Pago</label>
+              <select
+                value={paymentMethodFilter}
+                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
+              >
+                <option value="all">Todos los Métodos</option>
+                <option value="Efectivo USD">💵 Efectivo USD</option>
+                <option value="Binance">🟡 Binance</option>
+                <option value="Zelle">🟣 Zelle</option>
+                <option value="Efectivo COP">🇨🇴 Efectivo COP</option>
+                <option value="Bancolombia">🏦 Bancolombia</option>
+                <option value="Nequi">📱 Nequi</option>
+                <option value="Pago Móvil">📲 Pago Móvil</option>
+                <option value="Tarjeta de Débito">💳 Tarjeta de Débito</option>
+                <option value="Tarjeta de Crédito">💳 Tarjeta de Crédito</option>
+                <option value="Mixto">🔀 Mixto (Varios Métodos)</option>
+                <option value="Crédito">🤝 Crédito</option>
+              </select>
+            </div>
 
-          {/* Cliente / Deudor / Notas */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Cliente / Deudor</label>
-            <input
-              type="text"
-              placeholder="Nombre o referencia..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
-            />
-          </div>
-
-          {/* Tipo de Servicio */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Tipo de Servicio</label>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
-            >
-              <option value="all">Todos los Servicios</option>
-              <option value="mesa">🍽️ Salón (Mesas)</option>
-              <option value="delivery">🛵 Delivery</option>
-              <option value="pickup">🛍️ PickUp (Llevar)</option>
-              <option value="credito">🤝 Crédito</option>
-            </select>
-          </div>
-
-          {/* Estado de Pago */}
-          <div>
-            <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Estado de Pago</label>
-            <select
-              value={paymentStatusFilter}
-              onChange={(e) => setPaymentStatusFilter(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
-            >
-              <option value="all">Todos los Estados</option>
-              <option value="pagado">✅ Pagadas</option>
-              <option value="credito">⚠️ A Crédito</option>
-              <option value="cancelado">❌ Canceladas</option>
-            </select>
+            {/* Estado de Pago */}
+            <div>
+              <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Estado de Pago</label>
+              <select
+                value={paymentStatusFilter}
+                onChange={(e) => setPaymentStatusFilter(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
+              >
+                <option value="all">Todos los Estados</option>
+                <option value="pagado">✅ Pagadas</option>
+                <option value="credito">⚠️ A Crédito</option>
+                <option value="cancelado">❌ Canceladas</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -411,6 +441,20 @@ export const HistoricalOrdersSearch: React.FC = () => {
               const cleanNum = String(ord.orderNumber || '').replace(/^#+/, '');
               const ordCOP = roundCOP((ord.totalUSD || 0) * exchangeRates.COP);
               const ordBs = ((ord.totalUSD || 0) * exchangeRates.Bs).toFixed(2);
+              const paidMethods = Array.from(
+                new Set(
+                  (ord.paymentHistory || [])
+                    .filter((p) => p.entryType !== 'change')
+                    .map((p) => p.paymentMethod)
+                    .filter(Boolean)
+                )
+              );
+              const paymentMethodLabel =
+                paidMethods.length > 0
+                  ? paidMethods.join(' + ')
+                  : isCredito
+                  ? 'Crédito'
+                  : ord.paymentMethod || '';
 
               return (
                 <div
@@ -441,6 +485,11 @@ export const HistoricalOrdersSearch: React.FC = () => {
                         {isCancelado && (
                           <span className="px-2 py-0.5 rounded-lg bg-red-100 text-red-800 border border-red-200 text-[10px] font-black uppercase">
                             ❌ Cancelada
+                          </span>
+                        )}
+                        {paymentMethodLabel && (
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-black uppercase">
+                            💳 {paymentMethodLabel}
                           </span>
                         )}
                       </div>
