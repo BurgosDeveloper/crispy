@@ -1745,6 +1745,260 @@ export class ReportService {
 
     this.openPrintWindow(`PreCuenta_Comanda_${order.orderNumber}`, content, true);
   }
+
+  private summarizeOrderForSearchReport(order: Order, exchangeRates: ExchangeRates) {
+    const totalUSD = Number(order.totalUSD) || 0;
+    const copRateOrd = Number(order.copRateAtPayment) || Number(exchangeRates?.COP) || 3950;
+    const bsRateOrd = Number(order.bsRateAtPayment) || Number(exchangeRates?.Bs) || 36.5;
+
+    if (order.status === 'cancelado') {
+      return {
+        methodLabel: 'CANCELADA',
+        currencyLabel: 'USD',
+        nativeText: '$0.00',
+        usdTotal: 0,
+        rowUSD: 0,
+        rowCOP: 0,
+        rowBs: 0,
+        creditUSD: 0,
+        isCancelled: true,
+        isCredit: false,
+      };
+    }
+
+    if (order.paymentStatus === 'credito') {
+      return {
+        methodLabel: 'Crédito',
+        currencyLabel: 'USD',
+        nativeText: `$${totalUSD.toFixed(2)}`,
+        usdTotal: totalUSD,
+        rowUSD: 0,
+        rowCOP: 0,
+        rowBs: 0,
+        creditUSD: totalUSD,
+        isCancelled: false,
+        isCredit: true,
+      };
+    }
+
+    const history = Array.isArray(order.paymentHistory) ? order.paymentHistory : [];
+    const hasChanges = history.some(
+      (p) =>
+        p.entryType === 'change' ||
+        (Number(p.changeGivenUSD) || 0) > 0 ||
+        (Number(p.changeGivenCOP) || 0) > 0 ||
+        (Number(p.changeGivenBs) || 0) > 0
+    );
+    const realPaidRows = history.filter(
+      (p) =>
+        p.entryType !== 'change' &&
+        ((Number(p.amountPaidUSD) || 0) > 0 ||
+          (Number(p.cashTenderedUSD) || 0) > 0 ||
+          (Number(p.cashTenderedCOP) || 0) > 0 ||
+          (Number(p.cashTenderedBs) || 0) > 0)
+    );
+
+    if (realPaidRows.length > 0) {
+      const methods = Array.from(new Set(realPaidRows.map((p) => p.paymentMethod).filter(Boolean)));
+      const currencies = new Set<'USD' | 'COP' | 'Bs'>();
+      let rowUSD = 0;
+      let rowCOP = 0;
+      let rowBs = 0;
+
+      for (const p of realPaidRows) {
+        const curr = this.paymentCurrency(p.paymentMethod);
+        currencies.add(curr);
+        const cRate = Number(p.copRate) || copRateOrd;
+        const bRate = Number(p.bsRate) || bsRateOrd;
+        const paidU = Number(p.amountPaidUSD) || 0;
+        const tenderU = Number(p.cashTenderedUSD) || 0;
+        const tenderC = Number(p.cashTenderedCOP) || 0;
+        const tenderB = Number(p.cashTenderedBs) || 0;
+
+        if (curr === 'COP') {
+          rowCOP += !hasChanges && tenderC > 0 ? tenderC : roundCOP(paidU * cRate);
+        } else if (curr === 'Bs') {
+          rowBs += !hasChanges && tenderB > 0 ? tenderB : Number((paidU * bRate).toFixed(2));
+        } else {
+          rowUSD += paidU > 0 ? paidU : tenderU;
+        }
+      }
+
+      const currencyLabel = currencies.size === 1 ? Array.from(currencies)[0] : 'MIXTO';
+      const parts: string[] = [];
+      if (rowUSD > 0) parts.push(`$${rowUSD.toFixed(2)} USD`);
+      if (rowCOP > 0) parts.push(`${Math.round(rowCOP).toLocaleString('en-US')} COP`);
+      if (rowBs > 0) parts.push(`${rowBs.toFixed(2)} Bs`);
+
+      return {
+        methodLabel: methods.join(' + ') || order.paymentMethod || 'Sin método',
+        currencyLabel,
+        nativeText: parts.join(' + ') || `$${totalUSD.toFixed(2)} USD`,
+        usdTotal: totalUSD,
+        rowUSD,
+        rowCOP,
+        rowBs,
+        creditUSD: 0,
+        isCancelled: false,
+        isCredit: false,
+      };
+    }
+
+    const fallbackMethod = order.paymentMethod || (order.paymentStatus === 'pagado' ? 'Pagada' : 'Pendiente');
+    const fallbackCurr = order.paymentMethod ? this.paymentCurrency(order.paymentMethod) : 'USD';
+    let rowUSD = 0;
+    let rowCOP = 0;
+    let rowBs = 0;
+    let nativeText = `$${totalUSD.toFixed(2)} USD`;
+
+    if (fallbackCurr === 'COP') {
+      rowCOP = roundCOP(totalUSD * copRateOrd);
+      nativeText = `${Math.round(rowCOP).toLocaleString('en-US')} COP`;
+    } else if (fallbackCurr === 'Bs') {
+      rowBs = Number((totalUSD * bsRateOrd).toFixed(2));
+      nativeText = `${rowBs.toFixed(2)} Bs`;
+    } else {
+      rowUSD = totalUSD;
+    }
+
+    return {
+      methodLabel: fallbackMethod,
+      currencyLabel: fallbackCurr,
+      nativeText,
+      usdTotal: totalUSD,
+      rowUSD,
+      rowCOP,
+      rowBs,
+      creditUSD: 0,
+      isCancelled: false,
+      isCredit: false,
+    };
+  }
+
+  // 10. Listado Compacto de Búsqueda de Comandas (Sin ítems, optimizado para impresión y PDF)
+  generateHistoricalOrdersSearchReport(
+    orders: Order[],
+    filters: {
+      from?: string;
+      to?: string;
+      orderNumber?: string;
+      search?: string;
+      type?: string;
+      paymentMethod?: string;
+      paymentStatus?: string;
+    },
+    exchangeRates: ExchangeRates
+  ) {
+    const sortedOrders = [...orders].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+
+    const filterChips: string[] = [];
+    if (filters.from) filterChips.push(`Desde: ${this.reportDate(filters.from)}`);
+    if (filters.to) filterChips.push(`Hasta: ${this.reportDate(filters.to)}`);
+    if (filters.type && filters.type !== 'all') filterChips.push(`Servicio: ${filters.type.toUpperCase()}`);
+    if (filters.paymentMethod && filters.paymentMethod !== 'all') filterChips.push(`Método: ${filters.paymentMethod}`);
+    if (filters.paymentStatus && filters.paymentStatus !== 'all') filterChips.push(`Estado: ${filters.paymentStatus.toUpperCase()}`);
+    if (filters.orderNumber) filterChips.push(`N° Comanda: ${filters.orderNumber}`);
+    if (filters.search) filterChips.push(`Cliente/Ref: ${filters.search}`);
+
+    let totalUSD = 0;
+    let totalCOP = 0;
+    let totalBs = 0;
+    let totalCreditUSD = 0;
+    let totalGeneralUSD = 0;
+    let validCount = 0;
+    let cancelledCount = 0;
+
+    const rowsHtml = sortedOrders.map((ord) => {
+      const cleanNum = String(ord.orderNumber || '').replace(/^#+/, '') || '?';
+      const summary = this.summarizeOrderForSearchReport(ord, exchangeRates);
+
+      if (summary.isCancelled) {
+        cancelledCount += 1;
+      } else {
+        validCount += 1;
+        totalGeneralUSD += summary.usdTotal;
+        if (summary.isCredit) {
+          totalCreditUSD += summary.creditUSD;
+        } else {
+          totalUSD += summary.rowUSD;
+          totalCOP += summary.rowCOP;
+          totalBs += summary.rowBs;
+        }
+      }
+
+      const currBg =
+        summary.currencyLabel === 'USD'
+          ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;'
+          : summary.currencyLabel === 'COP'
+          ? 'background:#e0f2fe; color:#075985; border:1px solid #7dd3fc;'
+          : summary.currencyLabel === 'Bs'
+          ? 'background:#fef3c7; color:#92400e; border:1px solid #fcd34d;'
+          : 'background:#f3e8ff; color:#6b21a8; border:1px solid #d8b4fe;';
+
+      return `
+        <tr>
+          <td style="padding:3.5px 5px; font-size:9.5px; font-weight:900; color:#0f172a; white-space:nowrap;">#${this.escapeHtml(cleanNum)}</td>
+          <td style="padding:3.5px 5px; font-size:9.5px; color:#334155; white-space:nowrap;">${this.escapeHtml(this.reportDate(ord.createdAt))}</td>
+          <td style="padding:3.5px 5px; font-size:9.5px; font-weight:700; color:#0f172a;">${this.escapeHtml(summary.methodLabel)}</td>
+          <td style="padding:3.5px 5px; font-size:9px; text-align:center;">
+            <span style="display:inline-block; padding:1px 5px; border-radius:4px; font-weight:900; ${currBg}">${this.escapeHtml(summary.currencyLabel)}</span>
+          </td>
+          <td style="padding:3.5px 5px; font-size:9.5px; font-weight:800; color:#0f172a; text-align:right; white-space:nowrap;">${this.escapeHtml(summary.nativeText)}</td>
+          <td style="padding:3.5px 5px; font-size:9.5px; font-weight:900; color:#0f172a; text-align:right; white-space:nowrap;">$${summary.usdTotal.toFixed(2)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const html = `
+      <div class="section-title" style="margin-top:0; display:flex; justify-content:space-between; align-items:center;">
+        <span>🔍 LISTADO COMPACTO DE BÚSQUEDA DE COMANDAS (${sortedOrders.length})</span>
+        <span style="font-size:10px; font-weight:800; color:#475569;">Orden cronológico</span>
+      </div>
+
+      <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:10px; color:#1e293b;">
+        <strong>Filtros aplicados:</strong>
+        ${filterChips.length > 0 ? filterChips.map((c) => `<span style="display:inline-block; background:#ffffff; border:1px solid #cbd5e1; border-radius:4px; padding:1px 6px; margin:2px 4px 2px 0; font-weight:700;">${this.escapeHtml(c)}</span>`).join('') : '<span style="font-weight:700;">Todos los registros (sin filtros restrictivos)</span>'}
+      </div>
+
+      <table style="margin-bottom:10px;">
+        <thead>
+          <tr>
+            <th style="width:9%; padding:5px;">N°</th>
+            <th style="width:21%; padding:5px;">Fecha / Hora</th>
+            <th style="width:27%; padding:5px;">Método de Pago</th>
+            <th style="width:11%; padding:5px; text-align:center;">Moneda</th>
+            <th style="width:19%; padding:5px; text-align:right;">Monto</th>
+            <th style="width:13%; padding:5px; text-align:right;">Total USD</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml || '<tr><td colspan="6" style="text-align:center; padding:14px; font-weight:700; color:#64748b;">No hay comandas en la búsqueda.</td></tr>'}
+        </tbody>
+      </table>
+
+      <div style="background:#f8fafc; border:1.5px solid #0f172a; border-radius:8px; padding:10px 12px; page-break-inside:avoid;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:10px; color:#334155; font-weight:700; line-height:1.6;">
+            <div><strong>Comandas válidas:</strong> ${validCount}${cancelledCount > 0 ? ` &nbsp;|&nbsp; <strong>Canceladas:</strong> ${cancelledCount}` : ''}</div>
+            <div>
+              ${totalUSD > 0 ? `<span style="margin-right:10px;">💵 <strong>USD:</strong> $${totalUSD.toFixed(2)}</span>` : ''}
+              ${totalCOP > 0 ? `<span style="margin-right:10px;">🇨🇴 <strong>COP:</strong> ${Math.round(totalCOP).toLocaleString('en-US')}</span>` : ''}
+              ${totalBs > 0 ? `<span style="margin-right:10px;">🇻🇪 <strong>Bs:</strong> ${totalBs.toFixed(2)}</span>` : ''}
+              ${totalCreditUSD > 0 ? `<span>🤝 <strong>Crédito:</strong> $${totalCreditUSD.toFixed(2)} USD</span>` : ''}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:9px; font-weight:900; color:#475569; text-transform:uppercase;">Total General (USD)</div>
+            <div style="font-size:17px; font-weight:900; color:#0f172a;">$${totalGeneralUSD.toFixed(2)} USD</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.openPrintWindow('Listado_Busqueda_Comandas', html, false);
+  }
 }
 
 export const reportService = new ReportService();

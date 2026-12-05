@@ -18,6 +18,7 @@ import {
   IoChevronForward,
   IoTimeOutline,
   IoBarChartOutline,
+  IoPrintOutline,
 } from 'react-icons/io5';
 
 interface SidebarProps {
@@ -236,6 +237,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="text-left">
                       <div className="text-sm font-black">Reportes & Cierre</div>
                       <div className="text-[10px] text-gray-500 font-normal">Cierre de caja y estadísticas</div>
+                    </div>
+                  )}
+                </div>
+              </button>
+
+              <button
+                onClick={() => setSubTab('impresoras')}
+                title="Configurar Impresoras Térmicas"
+                className={`w-full flex items-center ${
+                  isCollapsed ? 'justify-center p-3' : 'justify-between p-3.5'
+                } rounded-xl border transition-all duration-200 ${
+                  activeTab === 'impresoras'
+                    ? 'bg-yellow-400/15 border-yellow-400 shadow-sm text-black font-black scale-[1.01]'
+                    : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:text-black'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <IoPrintOutline className="text-yellow-600 text-xl shrink-0" />
+                  {!isCollapsed && (
+                    <div className="text-left">
+                      <div className="text-sm font-black">Impresoras</div>
+                      <div className="text-[10px] text-gray-500 font-normal">Cocina y Caja (80mm / 58mm)</div>
                     </div>
                   )}
                 </div>

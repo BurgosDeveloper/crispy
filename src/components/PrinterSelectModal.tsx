@@ -16,6 +16,7 @@ interface PrinterSelectModalProps {
   title?: string;
   jobDescription?: string;
   defaultTarget?: 'cocina' | 'caja' | 'ambas';
+  only80mm?: boolean;
   onClose: () => void;
   onSelectPrinter: (target: 'cocina' | 'caja' | 'ambas') => Promise<void> | void;
 }
@@ -25,6 +26,7 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
   title = 'SELECCIONAR IMPRESORA DE DESTINO',
   jobDescription = '¿A cuál impresora térmica deseas enviar este documento?',
   defaultTarget = 'caja',
+  only80mm = false,
   onClose,
   onSelectPrinter,
 }) => {
@@ -39,15 +41,47 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
       setError('');
       setSelectedTarget(defaultTarget);
       void getPrintersConfig()
-        .then((cfg) => setPrintersConfig(cfg))
+        .then((cfg) => {
+          setPrintersConfig(cfg);
+          if (only80mm && cfg) {
+            const caja80 = cfg.caja?.enabled && (cfg.caja?.paperWidth || '58mm') === '80mm';
+            const cocina80 = cfg.cocina?.enabled && (cfg.cocina?.paperWidth || '80mm') === '80mm';
+            if (defaultTarget === 'caja' && caja80) {
+              setSelectedTarget('caja');
+            } else if (cocina80) {
+              setSelectedTarget('cocina');
+            } else if (caja80) {
+              setSelectedTarget('caja');
+            }
+          }
+        })
         .catch(() => {});
     }
-  }, [isOpen, defaultTarget, getPrintersConfig]);
+  }, [isOpen, defaultTarget, only80mm, getPrintersConfig]);
 
   if (!isOpen) return null;
 
+  const cocina = printersConfig?.cocina;
+  const caja = printersConfig?.caja;
+  const cocinaWidth = cocina?.paperWidth || '80mm';
+  const cajaWidth = caja?.paperWidth || '58mm';
+  const cocinaBlockedByWidth = only80mm && cocinaWidth !== '80mm';
+  const cajaBlockedByWidth = only80mm && cajaWidth !== '80mm';
+  const ambasBlockedByWidth = only80mm && (cocinaBlockedByWidth || cajaBlockedByWidth || !cocina?.enabled || !caja?.enabled);
+
+  const isTargetBlocked = (target: 'cocina' | 'caja' | 'ambas') => {
+    if (!only80mm) return false;
+    if (target === 'cocina') return cocinaBlockedByWidth || !cocina?.enabled;
+    if (target === 'caja') return cajaBlockedByWidth || !caja?.enabled;
+    return ambasBlockedByWidth;
+  };
+
   const handleConfirmWith = async (targetToUse?: 'cocina' | 'caja' | 'ambas') => {
     const target = targetToUse || selectedTarget;
+    if (isTargetBlocked(target)) {
+      setError('Este documento solo puede imprimirse en una impresora térmica habilitada de 80mm.');
+      return;
+    }
     setIsPrinting(true);
     setError('');
     try {
@@ -61,9 +95,6 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
   };
 
   const handleConfirm = () => handleConfirmWith();
-
-  const cocina = printersConfig?.cocina;
-  const caja = printersConfig?.caja;
 
   const cleanTitle = title.replace(/##+/g, '#');
 
@@ -97,17 +128,28 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
           </div>
         )}
 
+        {only80mm && isTargetBlocked('cocina') && isTargetBlocked('caja') && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold">
+            ⚠️ No hay ninguna impresora habilitada configurada en <strong>80mm</strong>. Configura una en la pestaña <strong>Impresoras</strong> o usa la opción <strong>Solo Abrir PDF</strong>.
+          </div>
+        )}
+
         {/* PRINTER OPTIONS */}
         <div className="space-y-3">
           {/* Opción 1: Impresora de Cocina */}
           <button
             type="button"
+            disabled={cocinaBlockedByWidth}
             onClick={() => setSelectedTarget('cocina')}
-            onDoubleClick={() => void handleConfirmWith('cocina')}
-            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all cursor-pointer ${
-              selectedTarget === 'cocina'
-                ? 'bg-amber-50 border-yellow-400 text-black shadow-md ring-2 ring-yellow-400'
-                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-yellow-400 hover:bg-stone-100'
+            onDoubleClick={() => {
+              if (!cocinaBlockedByWidth) void handleConfirmWith('cocina');
+            }}
+            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all ${
+              cocinaBlockedByWidth
+                ? 'bg-gray-100 border-gray-200 text-gray-400 opacity-50 cursor-not-allowed'
+                : selectedTarget === 'cocina'
+                ? 'bg-amber-50 border-yellow-400 text-black shadow-md ring-2 ring-yellow-400 cursor-pointer'
+                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-yellow-400 hover:bg-stone-100 cursor-pointer'
             }`}
           >
             <div className="flex items-center gap-3">
@@ -115,8 +157,11 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
                 <IoRestaurantOutline />
               </div>
               <div>
-                <div className="font-black text-sm text-gray-900 flex items-center gap-2">
+                <div className="font-black text-sm text-gray-900 flex items-center gap-2 flex-wrap">
                   <span>🍳 IMPRESORA DE COCINA</span>
+                  <span className="px-1.5 py-0.5 rounded bg-gray-200 text-gray-800 text-[10px] font-black">
+                    {cocinaWidth}
+                  </span>
                   {cocina?.enabled ? (
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-xs"></span>
                   ) : (
@@ -124,11 +169,16 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
                   )}
                 </div>
                 <div className="text-[11px] text-gray-600 font-mono font-bold">
-                  {cocina?.host || '192.168.1.200'}:{cocina?.port || 9100}
+                  {cocina?.connectionType === 'usb' ? `USB: ${cocina?.usbDeviceName || 'N/A'}` : `${cocina?.host || '192.168.1.200'}:${cocina?.port || 9100}`}
                 </div>
+                {cocinaBlockedByWidth && (
+                  <div className="text-[10px] text-red-600 font-black mt-0.5">
+                    ⚠️ Configurada en {cocinaWidth} (Solo se permite 80mm)
+                  </div>
+                )}
               </div>
             </div>
-            {selectedTarget === 'cocina' && (
+            {selectedTarget === 'cocina' && !cocinaBlockedByWidth && (
               <IoCheckmarkCircle className="text-2xl text-yellow-600" />
             )}
           </button>
@@ -136,12 +186,17 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
           {/* Opción 2: Impresora de Caja */}
           <button
             type="button"
+            disabled={cajaBlockedByWidth}
             onClick={() => setSelectedTarget('caja')}
-            onDoubleClick={() => void handleConfirmWith('caja')}
-            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all cursor-pointer ${
-              selectedTarget === 'caja'
-                ? 'bg-emerald-50 border-emerald-500 text-black shadow-md ring-2 ring-emerald-400'
-                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-emerald-400 hover:bg-stone-100'
+            onDoubleClick={() => {
+              if (!cajaBlockedByWidth) void handleConfirmWith('caja');
+            }}
+            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all ${
+              cajaBlockedByWidth
+                ? 'bg-gray-100 border-gray-200 text-gray-400 opacity-50 cursor-not-allowed'
+                : selectedTarget === 'caja'
+                ? 'bg-emerald-50 border-emerald-500 text-black shadow-md ring-2 ring-emerald-400 cursor-pointer'
+                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-emerald-400 hover:bg-stone-100 cursor-pointer'
             }`}
           >
             <div className="flex items-center gap-3">
@@ -149,8 +204,11 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
                 <IoCardOutline />
               </div>
               <div>
-                <div className="font-black text-sm text-gray-900 flex items-center gap-2">
+                <div className="font-black text-sm text-gray-900 flex items-center gap-2 flex-wrap">
                   <span>💳 IMPRESORA DE CAJA</span>
+                  <span className="px-1.5 py-0.5 rounded bg-gray-200 text-gray-800 text-[10px] font-black">
+                    {cajaWidth}
+                  </span>
                   {caja?.enabled ? (
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-xs"></span>
                   ) : (
@@ -158,11 +216,16 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
                   )}
                 </div>
                 <div className="text-[11px] text-gray-600 font-mono font-bold">
-                  {caja?.host || '192.168.1.201'}:{caja?.port || 9100}
+                  {caja?.connectionType === 'usb' ? `USB: ${caja?.usbDeviceName || 'POS-58'}` : `${caja?.host || '192.168.1.201'}:${caja?.port || 9100}`}
                 </div>
+                {cajaBlockedByWidth && (
+                  <div className="text-[10px] text-red-600 font-black mt-0.5">
+                    ⚠️ Configurada en {cajaWidth} (Solo se permite 80mm)
+                  </div>
+                )}
               </div>
             </div>
-            {selectedTarget === 'caja' && (
+            {selectedTarget === 'caja' && !cajaBlockedByWidth && (
               <IoCheckmarkCircle className="text-2xl text-emerald-600" />
             )}
           </button>
@@ -170,12 +233,17 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
           {/* Opción 3: Ambas Impresoras */}
           <button
             type="button"
+            disabled={ambasBlockedByWidth}
             onClick={() => setSelectedTarget('ambas')}
-            onDoubleClick={() => void handleConfirmWith('ambas')}
-            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all cursor-pointer ${
-              selectedTarget === 'ambas'
-                ? 'bg-yellow-100/80 border-yellow-500 text-black shadow-md ring-2 ring-yellow-400'
-                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-yellow-400 hover:bg-stone-100'
+            onDoubleClick={() => {
+              if (!ambasBlockedByWidth) void handleConfirmWith('ambas');
+            }}
+            className={`w-full p-4 rounded-2xl border-2 text-left flex items-center justify-between transition-all ${
+              ambasBlockedByWidth
+                ? 'bg-gray-100 border-gray-200 text-gray-400 opacity-50 cursor-not-allowed'
+                : selectedTarget === 'ambas'
+                ? 'bg-yellow-100/80 border-yellow-500 text-black shadow-md ring-2 ring-yellow-400 cursor-pointer'
+                : 'bg-stone-50 border-gray-200 text-gray-800 hover:border-yellow-400 hover:bg-stone-100 cursor-pointer'
             }`}
           >
             <div className="flex items-center gap-3">
@@ -187,11 +255,13 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
                   🖨️ IMPRIMIR EN AMBAS IMPRESORAS
                 </div>
                 <div className="text-[11px] text-gray-600 font-bold">
-                  Envía el ticket tanto a Cocina como a Caja simultáneamente
+                  {ambasBlockedByWidth
+                    ? 'Requiere que Cocina y Caja estén activas y en 80mm'
+                    : 'Envía el ticket tanto a Cocina como a Caja simultáneamente'}
                 </div>
               </div>
             </div>
-            {selectedTarget === 'ambas' && (
+            {selectedTarget === 'ambas' && !ambasBlockedByWidth && (
               <IoCheckmarkCircle className="text-2xl text-yellow-600" />
             )}
           </button>
@@ -209,8 +279,8 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={isPrinting}
-            className="flex-1 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 disabled:opacity-50 text-black font-black text-xs shadow-md border-2 border-yellow-500 flex items-center justify-center gap-2 transition-all cursor-pointer"
+            disabled={isPrinting || isTargetBlocked(selectedTarget)}
+            className="flex-1 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 disabled:opacity-50 disabled:cursor-not-allowed text-black font-black text-xs shadow-md border-2 border-yellow-500 flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <IoPrintOutline className="text-base" />
             <span>{isPrinting ? 'IMPRIMIENDO...' : 'CONFIRMAR E IMPRIMIR'}</span>

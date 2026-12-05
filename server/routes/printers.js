@@ -19,8 +19,8 @@ module.exports = function(io) {
     }
   });
 
-  // Guardar configuración de impresoras (Solo Admin)
-  router.post('/config', requireRole('admin'), (req, res) => {
+  // Guardar configuración de impresoras (Caja y Admin)
+  router.post('/config', requireRole('caja', 'admin'), (req, res) => {
     try {
       const { cocina, caja } = req.body || {};
       const updated = saveDualPrinterConfig({ cocina, caja });

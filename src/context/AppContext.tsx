@@ -122,6 +122,10 @@ interface AppContextType {
     limit?: number;
   }) => Promise<Order[]>;
   printReporteIntervalo: (reportType: 'contable' | 'pizzas' | 'ingresos' | 'egresos' | 'cocina' | 'audit_deleted', data: any, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
+  printHistoricalSearchReport: (
+    payload: { orders: Order[]; filters?: Record<string, any>; exchangeRates: ExchangeRates },
+    targetPrinter?: 'cocina' | 'caja' | 'ambas'
+  ) => Promise<void>;
   printOrderReceipt: (orderId: string, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
   reprintKitchenOrder: (orderId: string, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
   getPrintersConfig: () => Promise<DualPrintersConfig>;
@@ -867,6 +871,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await requireApiSuccess(res, 'No se pudo imprimir el reporte térmico.');
   };
 
+  const printHistoricalSearchReport = async (
+    payload: { orders: Order[]; filters?: Record<string, any>; exchangeRates: ExchangeRates },
+    targetPrinter: 'cocina' | 'caja' | 'ambas' = 'cocina'
+  ) => {
+    const res = await apiFetch(`${backendUrl}/api/orders/historico-search/imprimir`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, targetPrinter }),
+    });
+    await requireApiSuccess(res, 'No se pudo imprimir el listado de búsqueda en la impresora 80mm.');
+  };
+
   const printOrderReceipt = async (orderId: string, targetPrinter: 'cocina' | 'caja' | 'ambas' = 'caja') => {
     const res = await apiFetch(`${backendUrl}/api/orders/${orderId}/print-receipt`, {
       method: 'POST',
@@ -1120,6 +1136,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchReporteIntervalo,
         searchHistoricalOrders,
         printReporteIntervalo,
+        printHistoricalSearchReport,
         printOrderReceipt,
         reprintKitchenOrder,
         getPrintersConfig,

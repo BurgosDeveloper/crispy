@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Order } from '../data/mockData';
 import { OrderDetailModal } from './OrderDetailModal';
+import { PrinterSelectModal } from './PrinterSelectModal';
+import { reportService } from '../services/reportService';
 import { roundCOP } from '../utils/currencyRounding';
 import {
   IoSearchOutline,
@@ -39,7 +41,7 @@ function formatDisplayDate(dateStr?: string | Date): string {
 }
 
 export const HistoricalOrdersSearch: React.FC = () => {
-  const { searchHistoricalOrders, exchangeRates, printOrderReceipt, reprintKitchenOrder, userSession } = useApp();
+  const { searchHistoricalOrders, printHistoricalSearchReport, exchangeRates, printOrderReceipt, reprintKitchenOrder, userSession } = useApp();
 
   // Search filter states
   const [fromDate, setFromDate] = useState<string>(() => {
@@ -67,11 +69,15 @@ export const HistoricalOrdersSearch: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [printFeedback, setPrintFeedback] = useState<{ id: string; msg: string; isError?: boolean } | null>(null);
+  const [canPrintSearch, setCanPrintSearch] = useState<boolean>(false);
+  const [showPrintConfirmModal, setShowPrintConfirmModal] = useState<boolean>(false);
+  const [showPrinter80Modal, setShowPrinter80Modal] = useState<boolean>(false);
 
   // Quick preset functions
   const handlePreset = (type: 'hoy' | 'ayer' | '3dias' | '7dias' | 'mes' | 'todos') => {
     const now = new Date();
     setSearchError('');
+    setCanPrintSearch(false);
 
     if (type === 'hoy') {
       const d1 = new Date(now);
@@ -117,10 +123,11 @@ export const HistoricalOrdersSearch: React.FC = () => {
     }
   };
 
-  const executeSearch = async () => {
+  const executeSearch = async (isManualTrigger: boolean = false) => {
     setIsLoading(true);
     setSearchError('');
     setHasSearched(true);
+    setCanPrintSearch(false);
 
     try {
       const orders = await searchHistoricalOrders({
@@ -134,6 +141,9 @@ export const HistoricalOrdersSearch: React.FC = () => {
         limit: 150,
       });
       setResults(orders);
+      if (isManualTrigger && orders.length > 0) {
+        setCanPrintSearch(true);
+      }
     } catch (err: any) {
       setSearchError(err.message || 'Error al realizar la búsqueda.');
       setResults([]);
@@ -151,12 +161,13 @@ export const HistoricalOrdersSearch: React.FC = () => {
     handlePreset('7dias');
     setResults([]);
     setHasSearched(false);
+    setCanPrintSearch(false);
     setSearchError('');
   };
 
   // Perform initial search on mount (last 7 days)
   useEffect(() => {
-    executeSearch();
+    void executeSearch(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -195,7 +206,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={handleClear}
@@ -205,7 +216,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={executeSearch}
+              onClick={() => void executeSearch(true)}
               disabled={isLoading}
               className="px-4 py-1.5 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black text-xs font-black transition-all cursor-pointer border border-yellow-500 shadow-xs flex items-center gap-1.5"
             >
@@ -220,6 +231,24 @@ export const HistoricalOrdersSearch: React.FC = () => {
                   <span>BUSCAR COMANDAS</span>
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              disabled={!canPrintSearch || results.length === 0 || isLoading}
+              onClick={() => setShowPrintConfirmModal(true)}
+              title={
+                !canPrintSearch
+                  ? "Presiona 'BUSCAR COMANDAS' para habilitar la impresión de los resultados"
+                  : 'Imprimir lista compacta en 80mm o generar PDF'
+              }
+              className={`px-4 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 border ${
+                !canPrintSearch || results.length === 0 || isLoading
+                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                  : 'bg-gray-900 hover:bg-black text-yellow-400 border-black cursor-pointer shadow-xs'
+              }`}
+            >
+              <IoPrintOutline className="text-base" />
+              <span>IMPRIMIR BÚSQUEDA</span>
             </button>
           </div>
         </div>
@@ -283,7 +312,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
               <input
                 type="datetime-local"
                 value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
+                onChange={(e) => { setFromDate(e.target.value); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
               />
             </div>
@@ -294,7 +323,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
               <input
                 type="datetime-local"
                 value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
+                onChange={(e) => { setToDate(e.target.value); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
               />
             </div>
@@ -306,8 +335,8 @@ export const HistoricalOrdersSearch: React.FC = () => {
                 type="text"
                 placeholder="Ej: #3, 58, 120"
                 value={orderNumber}
-                onChange={(e) => setOrderNumber(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
+                onChange={(e) => { setOrderNumber(e.target.value); setCanPrintSearch(false); }}
+                onKeyDown={(e) => e.key === 'Enter' && void executeSearch(true)}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
               />
             </div>
@@ -319,8 +348,8 @@ export const HistoricalOrdersSearch: React.FC = () => {
                 type="text"
                 placeholder="Nombre o referencia..."
                 value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && executeSearch()}
+                onChange={(e) => { setSearchText(e.target.value); setCanPrintSearch(false); }}
+                onKeyDown={(e) => e.key === 'Enter' && void executeSearch(true)}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-semibold"
               />
             </div>
@@ -332,7 +361,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
               <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Tipo de Servicio</label>
               <select
                 value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
+                onChange={(e) => { setTypeFilter(e.target.value); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
               >
                 <option value="all">Todos los Servicios</option>
@@ -348,7 +377,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
               <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Método de Pago</label>
               <select
                 value={paymentMethodFilter}
-                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                onChange={(e) => { setPaymentMethodFilter(e.target.value); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
               >
                 <option value="all">Todos los Métodos</option>
@@ -371,7 +400,7 @@ export const HistoricalOrdersSearch: React.FC = () => {
               <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">Estado de Pago</label>
               <select
                 value={paymentStatusFilter}
-                onChange={(e) => setPaymentStatusFilter(e.target.value)}
+                onChange={(e) => { setPaymentStatusFilter(e.target.value); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-300 text-gray-900 text-xs outline-none focus:border-yellow-400 font-bold"
               >
                 <option value="all">Todos los Estados</option>
@@ -599,6 +628,93 @@ export const HistoricalOrdersSearch: React.FC = () => {
           userRole={userSession?.role || 'caja'}
         />
       )}
+
+      {/* Modal de Confirmación de Impresión de Búsqueda */}
+      {showPrintConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-white border border-gray-200 rounded-2xl p-6 shadow-2xl space-y-4 text-black">
+            <div className="flex items-center gap-3 border-b border-gray-200 pb-3">
+              <div className="w-10 h-10 rounded-xl bg-yellow-100 border border-yellow-300 flex items-center justify-center text-black text-xl font-black">
+                <IoPrintOutline />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-black">Imprimir Listado de Búsqueda</h3>
+                <p className="text-xs text-gray-500 font-semibold">{results.length} comanda(s) encontrada(s)</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-gray-600 font-medium">
+              ¿Deseas enviar una copia física a la impresora térmica de <strong>80mm</strong> además de abrir el PDF compacto en pantalla?
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrintConfirmModal(false);
+                  reportService.generateHistoricalOrdersSearchReport(
+                    results,
+                    {
+                      from: fromDate || undefined,
+                      to: toDate || undefined,
+                      orderNumber: orderNumber.trim() || undefined,
+                      search: searchText.trim() || undefined,
+                      type: typeFilter,
+                      paymentMethod: paymentMethodFilter,
+                      paymentStatus: paymentStatusFilter,
+                    },
+                    exchangeRates
+                  );
+                }}
+                className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-black text-xs flex items-center justify-center gap-2 transition-all border border-gray-300 cursor-pointer"
+              >
+                <span>❌ NO, SOLO ABRIR PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrintConfirmModal(false);
+                  setShowPrinter80Modal(true);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black font-black text-xs flex items-center justify-center gap-2 border border-yellow-500 shadow-xs transition-all cursor-pointer"
+              >
+                <IoPrintOutline className="text-base" />
+                <span>🖨️ SÍ, IMPRIMIR 80MM</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Selector de Impresora 80mm para Listado de Búsqueda */}
+      <PrinterSelectModal
+        isOpen={showPrinter80Modal}
+        only80mm={true}
+        defaultTarget="cocina"
+        title="🖨️ IMPRIMIR LISTADO DE BÚSQUEDA (80MM)"
+        jobDescription="Disponible únicamente para impresoras térmicas configuradas en 80mm"
+        onClose={() => setShowPrinter80Modal(false)}
+        onSelectPrinter={async (target) => {
+          const currentFilters = {
+            from: fromDate || undefined,
+            to: toDate || undefined,
+            orderNumber: orderNumber.trim() || undefined,
+            search: searchText.trim() || undefined,
+            type: typeFilter,
+            paymentMethod: paymentMethodFilter,
+            paymentStatus: paymentStatusFilter,
+          };
+          reportService.generateHistoricalOrdersSearchReport(results, currentFilters, exchangeRates);
+          await printHistoricalSearchReport(
+            {
+              orders: results,
+              filters: currentFilters,
+              exchangeRates,
+            },
+            target
+          );
+        }}
+      />
     </div>
   );
 };

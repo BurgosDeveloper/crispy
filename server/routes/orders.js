@@ -7,7 +7,7 @@ const { paymentHistoryTotals } = require('../helpers/paymentLedger');
 const { requireRole } = require('../helpers/sessionAuth');
 const { assertShiftAccess } = require('../helpers/shiftScope');
 const { getRatesForShift } = require('../helpers/exchangeRates');
-const { printKitchenTicket, printKitchenAdditionTicket, printReceiptTicket, isKitchenItem, areProteinsDefault } = require('../helpers/thermalPrinter');
+const { printKitchenTicket, printKitchenAdditionTicket, printReceiptTicket, printHistoricalSearchTicket, isKitchenItem, areProteinsDefault } = require('../helpers/thermalPrinter');
 
 async function assertOrderAccess(executor, user, orderId) {
   const { rows } = await executor.query(`SELECT shift FROM orders WHERE id = $1`, [orderId]);
@@ -339,6 +339,28 @@ module.exports = function(io) {
     } catch (err) {
       console.error('Error buscando comandas históricas:', err);
       res.status(500).json({ error: 'Error al buscar comandas en el histórico.' });
+    }
+  });
+
+  router.post('/historico-search/imprimir', requireRole('caja', 'admin'), async (req, res) => {
+    try {
+      const { orders, filters, exchangeRates, targetPrinter = 'cocina' } = req.body || {};
+      if (!Array.isArray(orders) || orders.length === 0) {
+        return res.status(400).json({ error: 'No hay comandas en la búsqueda para imprimir.' });
+      }
+
+      const result = await printHistoricalSearchTicket({ orders, filters, exchangeRates }, targetPrinter);
+      if (!result.printed) {
+        return res.status(409).json({
+          error: 'La impresión térmica 80mm no se pudo completar (verifique que la impresora 80mm esté activa y conectada).',
+        });
+      }
+
+      return res.json({ success: true, copies: result.copies, results: result.results });
+    } catch (err) {
+      const status = err.statusCode || 502;
+      console.error('Error imprimiendo listado de búsqueda histórica:', err);
+      return res.status(status).json({ error: err.message || 'No se pudo imprimir el listado de búsqueda.' });
     }
   });
 

@@ -24,6 +24,9 @@ const KITCHEN_LINE_WIDTH = 21;
 // - \x1BE\x01: Negrita de alto contraste
 const KITCHEN_FORMAT_SETUP = '\x1B \x00\x1B3\x26\x1BM\x00\x1D!\x11\x1BE\x01';
 
+const SEARCH_80MM_WIDTH = 42;
+const SEARCH_80MM_FORMAT_SETUP = '\x1B \x00\x1B2\x1BM\x00';
+
 function loadDualPrinterConfig() {
   let fileConfig = {};
   try {
@@ -2387,6 +2390,286 @@ async function printCierreShiftTicket(cierreData, targetPrinter = 'caja') {
   return sendRawTicketToTarget(payload, targetPrinter, 'caja');
 }
 
+function summarizeOrderForSearchReport(order, globalRates = {}) {
+  const totalUSD = Number(order.totalUSD) || 0;
+  const copRateOrd = Number(order.copRateAtPayment) || Number(globalRates.COP) || 3950;
+  const bsRateOrd = Number(order.bsRateAtPayment) || Number(globalRates.Bs) || 36.5;
+
+  if (order.status === 'cancelado') {
+    return {
+      methodLabel: 'CANCELADA',
+      currencyLabel: 'USD',
+      nativeText: '$0.00',
+      usdTotal: 0,
+      rowUSD: 0,
+      rowCOP: 0,
+      rowBs: 0,
+      creditUSD: 0,
+      isCancelled: true,
+      isCredit: false,
+    };
+  }
+
+  if (order.paymentStatus === 'credito') {
+    return {
+      methodLabel: 'CREDITO',
+      currencyLabel: 'USD',
+      nativeText: `$${totalUSD.toFixed(2)} USD`,
+      usdTotal: totalUSD,
+      rowUSD: 0,
+      rowCOP: 0,
+      rowBs: 0,
+      creditUSD: totalUSD,
+      isCancelled: false,
+      isCredit: true,
+    };
+  }
+
+  const history = Array.isArray(order.paymentHistory) ? order.paymentHistory : [];
+  const hasChanges = history.some(
+    (p) =>
+      p.entryType === 'change' ||
+      (Number(p.changeGivenUSD) || 0) > 0 ||
+      (Number(p.changeGivenCOP) || 0) > 0 ||
+      (Number(p.changeGivenBs) || 0) > 0
+  );
+  const realPaidRows = history.filter(
+    (p) =>
+      p.entryType !== 'change' &&
+      ((Number(p.amountPaidUSD) || 0) > 0 ||
+        (Number(p.cashTenderedUSD) || 0) > 0 ||
+        (Number(p.cashTenderedCOP) || 0) > 0 ||
+        (Number(p.cashTenderedBs) || 0) > 0)
+  );
+
+  if (realPaidRows.length > 0) {
+    const methods = [...new Set(realPaidRows.map((p) => p.paymentMethod).filter(Boolean))];
+    const currencies = new Set();
+    let rowUSD = 0;
+    let rowCOP = 0;
+    let rowBs = 0;
+
+    for (const p of realPaidRows) {
+      const curr = reportPaymentCurrency(p.paymentMethod);
+      currencies.add(curr);
+      const cRate = Number(p.copRate) || copRateOrd;
+      const bRate = Number(p.bsRate) || bsRateOrd;
+      const paidU = Number(p.amountPaidUSD) || 0;
+      const tenderU = Number(p.cashTenderedUSD) || 0;
+      const tenderC = Number(p.cashTenderedCOP) || 0;
+      const tenderB = Number(p.cashTenderedBs) || 0;
+
+      if (curr === 'COP') {
+        rowCOP += !hasChanges && tenderC > 0 ? tenderC : roundCOP(paidU * cRate);
+      } else if (curr === 'Bs') {
+        rowBs += !hasChanges && tenderB > 0 ? tenderB : Number((paidU * bRate).toFixed(2));
+      } else {
+        rowUSD += paidU > 0 ? paidU : tenderU;
+      }
+    }
+
+    const currencyLabel = currencies.size === 1 ? [...currencies][0] : 'MIXTO';
+    const parts = [];
+    if (rowUSD > 0) parts.push(`$${rowUSD.toFixed(2)}${currencyLabel === 'USD' ? ' USD' : ' USD'}`);
+    if (rowCOP > 0) parts.push(`${Math.round(rowCOP).toLocaleString('en-US')} COP`);
+    if (rowBs > 0) parts.push(`${rowBs.toFixed(2)} Bs`);
+
+    return {
+      methodLabel: methods.join(' + ') || order.paymentMethod || 'SIN METODO',
+      currencyLabel,
+      nativeText: parts.join(' + ') || `$${totalUSD.toFixed(2)} USD`,
+      usdTotal: totalUSD,
+      rowUSD,
+      rowCOP,
+      rowBs,
+      creditUSD: 0,
+      isCancelled: false,
+      isCredit: false,
+    };
+  }
+
+  const fallbackMethod = order.paymentMethod || (order.paymentStatus === 'pagado' ? 'PAGADA' : 'PENDIENTE');
+  const fallbackCurr = order.paymentMethod ? reportPaymentCurrency(order.paymentMethod) : 'USD';
+  let rowUSD = 0;
+  let rowCOP = 0;
+  let rowBs = 0;
+  let nativeText = `$${totalUSD.toFixed(2)} USD`;
+
+  if (fallbackCurr === 'COP') {
+    rowCOP = roundCOP(totalUSD * copRateOrd);
+    nativeText = `${Math.round(rowCOP).toLocaleString('en-US')} COP`;
+  } else if (fallbackCurr === 'Bs') {
+    rowBs = Number((totalUSD * bsRateOrd).toFixed(2));
+    nativeText = `${rowBs.toFixed(2)} Bs`;
+  } else {
+    rowUSD = totalUSD;
+  }
+
+  return {
+    methodLabel: fallbackMethod,
+    currencyLabel: fallbackCurr,
+    nativeText,
+    usdTotal: totalUSD,
+    rowUSD,
+    rowCOP,
+    rowBs,
+    creditUSD: 0,
+    isCancelled: false,
+    isCredit: false,
+  };
+}
+
+function formatCompactSearchDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return printableText(value);
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yy = String(date.getFullYear()).slice(-2);
+  let hh = date.getHours();
+  const min = String(date.getMinutes()).padStart(2, '0');
+  const ampm = hh >= 12 ? 'p' : 'a';
+  hh = hh % 12 || 12;
+  return `${dd}/${mm}/${yy} ${String(hh).padStart(2, '0')}:${min}${ampm}`;
+}
+
+function buildHistoricalSearchTicket(data = {}) {
+  const rawOrders = Array.isArray(data.orders) ? [...data.orders] : [];
+  const sortedOrders = rawOrders.sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+  const filters = data.filters || {};
+  const rates = data.exchangeRates || {};
+
+  const lines = [
+    '\x1B@',
+    SEARCH_80MM_FORMAT_SETUP,
+    '\x1Ba\x01',
+    '\x1BE\x01',
+    centered('CRISPY BURGER POS', SEARCH_80MM_WIDTH),
+    centered('LISTADO BUSQUEDA DE COMANDAS', SEARCH_80MM_WIDTH),
+    '\x1BE\x00',
+    `EMITIDO: ${reportTimestamp(new Date().toISOString())}`,
+    '\x1Ba\x00',
+    divider('=', SEARCH_80MM_WIDTH),
+  ];
+
+  // Resumen compacto de filtros aplicados
+  const filterTags = [];
+  if (filters.from) filterTags.push(`Desde: ${reportTimestamp(filters.from)}`);
+  if (filters.to) filterTags.push(`Hasta: ${reportTimestamp(filters.to)}`);
+  if (filters.type && filters.type !== 'all') filterTags.push(`Serv: ${filters.type.toUpperCase()}`);
+  if (filters.paymentMethod && filters.paymentMethod !== 'all') filterTags.push(`Pago: ${filters.paymentMethod}`);
+  if (filters.paymentStatus && filters.paymentStatus !== 'all') filterTags.push(`Est: ${filters.paymentStatus.toUpperCase()}`);
+  if (filters.orderNumber) filterTags.push(`Nro: ${filters.orderNumber}`);
+  if (filters.search) filterTags.push(`Busq: ${filters.search}`);
+
+  if (filterTags.length > 0) {
+    for (const tag of filterTags) {
+      lines.push(...wrapText(tag, SEARCH_80MM_WIDTH));
+    }
+  } else {
+    lines.push('FILTRO: TODOS LOS REGISTROS');
+  }
+
+  lines.push(`COMANDAS LISTADAS: ${sortedOrders.length}`);
+  lines.push(divider('=', SEARCH_80MM_WIDTH));
+
+  let totalUSD = 0;
+  let totalCOP = 0;
+  let totalBs = 0;
+  let totalCreditUSD = 0;
+  let totalGeneralUSD = 0;
+  let paidCount = 0;
+  let creditCount = 0;
+  let cancelledCount = 0;
+
+  if (sortedOrders.length === 0) {
+    lines.push(centered('SIN COMANDAS EN LA BUSQUEDA', SEARCH_80MM_WIDTH));
+  } else {
+    for (const ord of sortedOrders) {
+      const cleanNum = String(ord.orderNumber || '').replace(/^#+/, '') || '?';
+      const dateStr = formatCompactSearchDate(ord.createdAt);
+      const summary = summarizeOrderForSearchReport(ord, rates);
+
+      if (summary.isCancelled) {
+        cancelledCount += 1;
+      } else if (summary.isCredit) {
+        creditCount += 1;
+        totalCreditUSD += summary.creditUSD;
+        totalGeneralUSD += summary.usdTotal;
+      } else {
+        paidCount += 1;
+        totalUSD += summary.rowUSD;
+        totalCOP += summary.rowCOP;
+        totalBs += summary.rowBs;
+        totalGeneralUSD += summary.usdTotal;
+      }
+
+      const leftHeader = `#${cleanNum} ${dateStr}`;
+      const compactRight = `${summary.currencyLabel} ${summary.nativeText}`;
+
+      if (printableText(leftHeader).length + 1 + printableText(compactRight).length <= SEARCH_80MM_WIDTH) {
+        lines.push('\x1BE\x01' + formatTwoColumns(leftHeader, compactRight, SEARCH_80MM_WIDTH) + '\x1BE\x00');
+      } else {
+        lines.push('\x1BE\x01' + formatTwoColumns(leftHeader, `$${summary.usdTotal.toFixed(2)} USD`, SEARCH_80MM_WIDTH) + '\x1BE\x00');
+        lines.push(...wrapText(`  ${summary.currencyLabel}: ${summary.nativeText}`, SEARCH_80MM_WIDTH, '  '));
+      }
+      lines.push(...wrapText(`  Metodo: ${summary.methodLabel}`, SEARCH_80MM_WIDTH, '  '));
+      lines.push(divider('-', SEARCH_80MM_WIDTH));
+    }
+  }
+
+  lines.push('\x1BE\x01', centered('TOTALES DE LA BUSQUEDA', SEARCH_80MM_WIDTH), '\x1BE\x00');
+  lines.push(formatTwoColumns('COMANDAS VALIDAS:', String(paidCount + creditCount), SEARCH_80MM_WIDTH));
+  if (cancelledCount > 0) {
+    lines.push(formatTwoColumns('CANCELADAS:', String(cancelledCount), SEARCH_80MM_WIDTH));
+  }
+  if (totalUSD > 0) lines.push(formatTwoColumns('COBRADO USD:', `$${totalUSD.toFixed(2)} USD`, SEARCH_80MM_WIDTH));
+  if (totalCOP > 0) lines.push(formatTwoColumns('COBRADO COP:', `${Math.round(totalCOP).toLocaleString('en-US')} COP`, SEARCH_80MM_WIDTH));
+  if (totalBs > 0) lines.push(formatTwoColumns('COBRADO BS:', `${totalBs.toFixed(2)} Bs`, SEARCH_80MM_WIDTH));
+  if (totalCreditUSD > 0) lines.push(formatTwoColumns(`CREDITO (${creditCount}):`, `$${totalCreditUSD.toFixed(2)} USD`, SEARCH_80MM_WIDTH));
+  lines.push(divider('=', SEARCH_80MM_WIDTH));
+  lines.push('\x1BE\x01', formatTwoColumns('TOTAL GENERAL USD:', `$${totalGeneralUSD.toFixed(2)} USD`, SEARCH_80MM_WIDTH), '\x1BE\x00');
+  lines.push(divider('=', SEARCH_80MM_WIDTH));
+  lines.push('\x1Ba\x01', 'FIN LISTADO DE BUSQUEDA', 'CRISPY BURGER', '\x1Ba\x00', PRINT_FORMAT_RESET, '\n\n\n\x1DV\x00');
+
+  return Buffer.from(lines.join('\n'), 'ascii');
+}
+
+async function printHistoricalSearchTicket(data, targetPrinter = 'cocina') {
+  const configs = loadDualPrinterConfig();
+  const keysToValidate =
+    targetPrinter === 'ambas'
+      ? ['cocina', 'caja']
+      : targetPrinter === 'cocina' || targetPrinter === 'caja'
+      ? [targetPrinter]
+      : [];
+
+  if (keysToValidate.length === 0) {
+    const err = new Error('Impresora de destino no válida para el listado de búsqueda.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  for (const key of keysToValidate) {
+    const cfg = configs[key];
+    if (!cfg || !cfg.enabled) {
+      const err = new Error(`La impresora de ${key} está deshabilitada.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const width = cfg.paperWidth || (key === 'cocina' ? '80mm' : '58mm');
+    if (width !== '80mm') {
+      const err = new Error('Este listado solo puede imprimirse en una impresora térmica configurada en 80mm.');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const payload = buildHistoricalSearchTicket(data);
+  return sendRawTicketToTarget(payload, targetPrinter, 'cocina');
+}
+
 module.exports = {
   LINE_WIDTH,
   PRINT_FORMAT_SETUP,
@@ -2400,6 +2683,7 @@ module.exports = {
   buildReportTicket,
   buildCrispysCierreTicket,
   buildCierreShiftTicket,
+  buildHistoricalSearchTicket,
   loadDualPrinterConfig,
   saveDualPrinterConfig,
   loadPrinterConfig,
@@ -2409,6 +2693,7 @@ module.exports = {
   printReceiptTicket,
   printReportTicket,
   printCierreShiftTicket,
+  printHistoricalSearchTicket,
   printTestTicket,
   areProteinsDefault,
   normalizeProteinName,
