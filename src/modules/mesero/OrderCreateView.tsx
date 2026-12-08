@@ -8,6 +8,7 @@ import { DeliveryConfigPanel } from './DeliveryConfigPanel';
 import { areProteinsDefault, getCleanItemNote, normalizeProteinName, formatRemovedIngredients } from '../../utils/burgerProteins';
 import { isCustomizableProduct } from '../../utils/productClassifier';
 import { saveStandbyOrder, removeStandbyOrder, StandbyOrder } from '../../utils/standbyOrders';
+import { roundCOP } from '../../utils/currencyRounding';
 
 import {
   IoClose,
@@ -901,7 +902,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
                     ${cartTotalUSD.toFixed(2)} USD
                   </span>
                   <span className="text-xs text-gray-600 font-bold block mt-1">
-                    ≈ ${(cartTotalUSD * exchangeRates.COP).toLocaleString()} COP | {(cartTotalUSD * exchangeRates.Bs).toFixed(2)} Bs
+                    ≈ ${roundCOP(cartTotalUSD * exchangeRates.COP).toLocaleString()} COP | {(cartTotalUSD * exchangeRates.Bs).toFixed(2)} Bs
                   </span>
                 </div>
               </div>

@@ -2,25 +2,31 @@
  * Redondeo Comercial Contable para Crispy Burger POS
  *
  * Reglas de Moneda:
- * - COP (Pesos Colombianos): En operaciones comerciales en efectivo se maneja la denominación de 500 y 1.000 COP.
- *   La aproximación comercial a más SOLO opera cuando el residuo está estrictamente POR ENCIMA de 0.5 (500 pesos).
- *   - Si rem == 0 -> múltiplo exacto de 1.000
- *   - Si 0 < rem <= 500 -> 500 (ej. 39.500 COP se mantiene en 39.500 COP)
- *   - Si rem > 500 -> aproxima al millar comercial superior (ej. 39.600 COP -> 40.000 COP)
- * - Bs (Bolívares Digitales / Físicos): Se redondean con precisión contable de 2 decimales.
- * - USD (Dólares Estadounidenses): Se calculan y redondean con 2 decimales.
- *
- * Vueltos (Change Given):
- * - NUNCA se aproximan al alza. Son estrictamente exactos en todas las monedas.
+ * - COP (Pesos Colombianos):
+ *   - Cobros / Precios / Cuentas (`roundCOP`): Todo residuo distinto de cero (1 a 999 COP)
+ *     se redondea SIEMPRE hacia arriba al siguiente múltiplo exacto de 1.000 COP
+ *     (ej. 13.200 -> 14.000, 13.500 -> 14.000, 13.000 -> 13.000).
+ *   - Vueltos en COP (`roundChangeCOP`): Todo residuo (1 a 999 COP) se redondea
+ *     SIEMPRE hacia abajo al múltiplo exacto de 1.000 COP inferior
+ *     (ej. 13.900 -> 13.000, 13.200 -> 13.000, 13.000 -> 13.000, < 1.000 -> 0).
+ * - Bs (Bolívares Digitales / Físicos): Precisión contable estricta de 2 decimales.
+ * - USD (Dólares Estadounidenses): Precisión contable estricta de 2 decimales.
  */
 
 export function roundCOP(amountCOP: number): number {
-  if (!amountCOP || amountCOP <= 0 || isNaN(amountCOP)) return 0;
-  const base = Math.floor(amountCOP / 1000) * 1000;
-  const rem = amountCOP - base;
-  if (rem === 0) return base;
-  if (rem <= 500) return base + 500;
-  return base + 1000;
+  const num = Number(amountCOP);
+  if (!num || num <= 0 || Number.isNaN(num)) return 0;
+  const clean = Math.round(num * 100) / 100;
+  if (clean <= 0) return 0;
+  return Math.ceil(clean / 1000) * 1000;
+}
+
+export function roundChangeCOP(amountCOP: number): number {
+  const num = Number(amountCOP);
+  if (!num || num <= 0 || Number.isNaN(num)) return 0;
+  const clean = Math.round(num * 100) / 100;
+  if (clean <= 0) return 0;
+  return Math.floor(clean / 1000) * 1000;
 }
 
 export function roundBs(amountBs: number): number {

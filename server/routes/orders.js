@@ -311,7 +311,7 @@ module.exports = function(io) {
           paymentMethod: ord.payment_method,
           totalUSD,
           paidAmountUSD,
-          pendingChangeUSD: Number(pendingChangeUSD.toFixed(2)),
+          pendingChangeUSD: hasPendingChange ? Number(pendingChangeUSD.toFixed(2)) : 0,
           copRateAtPayment: parseFloat(ord.cop_rate_at_payment) || 3950,
           bsRateAtPayment: parseFloat(ord.bs_rate_at_payment) || 36.5,
           waiterName: ord.waiter_name || 'Mesero',
@@ -998,7 +998,7 @@ module.exports = function(io) {
       await assertOrderAccess(client, req.user, id);
 
       const { rows: orderRows } = await client.query(
-        `SELECT id, order_number, type, table_number, payment_status, total_usd, shift, paid_amount_usd FROM orders WHERE id = $1 FOR UPDATE`,
+        `SELECT id, order_number, type, table_number, payment_status, total_usd, shift, paid_amount_usd, cop_rate_at_payment FROM orders WHERE id = $1 FOR UPDATE`,
         [id]
       );
       if (orderRows.length === 0) {
@@ -1035,7 +1035,10 @@ module.exports = function(io) {
         );
       } else {
         const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
-        if (effectivePaid >= (totalUSD - 0.05) && effectivePaid > 0 && pendingChangeUSD <= 0.05) {
+        const hasCop = paymentRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+        const copRateOrd = Number(ord.cop_rate_at_payment) || Number(paymentRows[paymentRows.length - 1]?.cop_rate) || 3950;
+        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
+        if (effectivePaid >= (totalUSD - 0.05) && effectivePaid > 0 && pendingChangeUSD <= maxChangeToleranceUSD) {
           nextPaymentStatus = 'pagado';
           nextPaidAmount = Math.min(effectivePaid, totalUSD);
         } else if (effectivePaid > 0.05) {

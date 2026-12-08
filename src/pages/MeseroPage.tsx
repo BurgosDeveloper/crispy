@@ -1392,7 +1392,7 @@ export const MeseroPage: React.FC = () => {
                           ${cartTotalUSD.toFixed(2)} USD
                         </span>
                         <span className="text-xs text-gray-600 font-bold block mt-1">
-                          ≈ ${(cartTotalUSD * exchangeRates.COP).toLocaleString()} COP | {(cartTotalUSD * exchangeRates.Bs).toFixed(2)} Bs
+                          ≈ ${roundCOP(cartTotalUSD * exchangeRates.COP).toLocaleString()} COP | {(cartTotalUSD * exchangeRates.Bs).toFixed(2)} Bs
                         </span>
                       </div>
                     </div>

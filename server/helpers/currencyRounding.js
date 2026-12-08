@@ -1,15 +1,23 @@
 /**
- * Redondeo Comercial Contable para Crispy Burger POS Backend (Tarea 13)
+ * Redondeo Comercial Contable para Crispy Burger POS Backend
+ * - roundCOP (cuentas/cobros COP): Todo residuo > 0 sube siempre al siguiente múltiplo de 1.000 COP.
+ * - roundChangeCOP (vueltos COP): Todo residuo > 0 baja siempre al múltiplo exacto de 1.000 COP inferior.
  */
 
 function roundCOP(amountCOP) {
   const num = parseFloat(amountCOP);
   if (!num || num <= 0 || isNaN(num)) return 0;
-  const base = Math.floor(num / 1000) * 1000;
-  const rem = num - base;
-  if (rem === 0) return base;
-  if (rem <= 500) return base + 500;
-  return base + 1000;
+  const clean = Math.round(num * 100) / 100;
+  if (clean <= 0) return 0;
+  return Math.ceil(clean / 1000) * 1000;
+}
+
+function roundChangeCOP(amountCOP) {
+  const num = parseFloat(amountCOP);
+  if (!num || num <= 0 || isNaN(num)) return 0;
+  const clean = Math.round(num * 100) / 100;
+  if (clean <= 0) return 0;
+  return Math.floor(clean / 1000) * 1000;
 }
 
 function roundBs(amountBs) {
@@ -26,6 +34,7 @@ function roundUSD(amountUSD) {
 
 module.exports = {
   roundCOP,
+  roundChangeCOP,
   roundBs,
   roundUSD,
 };

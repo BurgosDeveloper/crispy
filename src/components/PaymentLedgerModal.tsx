@@ -10,7 +10,7 @@ import {
 } from 'react-icons/io5';
 import { useApp } from '../context/AppContext';
 import { Order, PaymentMethod } from '../data/mockData';
-import { roundCOP } from '../utils/currencyRounding';
+import { roundCOP, roundChangeCOP } from '../utils/currencyRounding';
 
 type Currency = 'USD' | 'COP' | 'Bs';
 type EntryType = 'payment' | 'change';
@@ -216,7 +216,7 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
   }, 0);
 
   const pendingDebtUSD = Math.max(0, scopeTotalUSD - paidUSD);
-  const pendingChangeUSD = Math.max(0, tenderedUSD - scopeTotalUSD - changeGivenUSD);
+  const rawPendingChangeUSD = Math.max(0, tenderedUSD - scopeTotalUSD - changeGivenUSD);
 
   const fullOrderTotalUSD = liveOrder?.totalUSD ?? order?.totalUSD ?? 0;
   const fullOrderPaidUSD = history.reduce((total, item) => total + (item.amountPaidUSD || 0), 0);
@@ -224,9 +224,16 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
   const fullOrderChangeUSD = history.reduce((total, item) => total + getEntryChangeUSD(item), 0);
 
   const copToleranceUSD = exchangeRates.COP > 0 ? (1000 / exchangeRates.COP) : 0.05;
+  const hasCopInScope = scopedHistory.some((p) => (p.cashTenderedCOP || 0) > 0 || (p.changeGivenCOP || 0) > 0);
+  const hasCopInFullOrder = history.some((p) => (p.cashTenderedCOP || 0) > 0 || (p.changeGivenCOP || 0) > 0);
+  const scopeChangeToleranceUSD = hasCopInScope ? Math.max(0.01, copToleranceUSD) : 0.01;
+  const fullChangeToleranceUSD = hasCopInFullOrder ? Math.max(0.05, copToleranceUSD) : 0.05;
+
+  const pendingChangeUSD = rawPendingChangeUSD > scopeChangeToleranceUSD ? rawPendingChangeUSD : 0;
+
   const isReadyToClose =
     Math.max(0, fullOrderTotalUSD - fullOrderPaidUSD) <= 0.05 &&
-    Math.max(0, fullOrderTenderedUSD - fullOrderTotalUSD - fullOrderChangeUSD) <= Math.max(0.05, copToleranceUSD);
+    Math.max(0, fullOrderTenderedUSD - fullOrderTotalUSD - fullOrderChangeUSD) <= fullChangeToleranceUSD;
   const isScopeSettled = pendingDebtUSD <= 0.01 && pendingChangeUSD <= 0.01;
   const entryUSD = asUSD(Number(amountLocal) || 0, currency, exchangeRates.COP, exchangeRates.Bs);
 
@@ -273,7 +280,7 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
       if (currency === 'Bs') setAmountLocal((pendingDebtUSD * exchangeRates.Bs).toFixed(2));
     } else {
       if (currency === 'USD') setAmountLocal(pendingChangeUSD.toFixed(2));
-      if (currency === 'COP') setAmountLocal(String(Math.round(pendingChangeUSD * exchangeRates.COP)));
+      if (currency === 'COP') setAmountLocal(String(roundChangeCOP(pendingChangeUSD * exchangeRates.COP)));
       if (currency === 'Bs') setAmountLocal((pendingChangeUSD * exchangeRates.Bs).toFixed(2));
     }
   };
@@ -489,7 +496,7 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
                   {pendingChangeUSD > 0.005 ? 'Vuelto por dar:' : 'Vueltos en pesos:'}
                 </span>
                 <span className={`text-lg sm:text-xl font-black ${pendingChangeUSD > 0.005 ? 'text-amber-700' : 'text-gray-700'}`}>
-                  {Math.round(pendingChangeUSD > 0.005 ? pendingChangeUSD * exchangeRates.COP : totalChangeGivenCOP).toLocaleString()}
+                  {(pendingChangeUSD > 0.005 ? roundChangeCOP(pendingChangeUSD * exchangeRates.COP) : Math.round(totalChangeGivenCOP)).toLocaleString()}
                 </span>
               </div>
             </div>
@@ -523,7 +530,7 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
               </span>
             ) : pendingChangeUSD > 0.01 ? (
               <span className="text-base sm:text-lg font-black text-amber-900 bg-amber-100 border-2 border-amber-300 px-5 py-2.5 rounded-2xl animate-pulse shadow-xs">
-                💵 Vuelto pendiente por entregar: ${pendingChangeUSD.toFixed(2)} USD (≈ {Math.round(pendingChangeUSD * exchangeRates.COP).toLocaleString()} COP / {(pendingChangeUSD * exchangeRates.Bs).toFixed(2)} Bs)
+                💵 Vuelto pendiente por entregar: ${pendingChangeUSD.toFixed(2)} USD (≈ {roundChangeCOP(pendingChangeUSD * exchangeRates.COP).toLocaleString()} COP / {(pendingChangeUSD * exchangeRates.Bs).toFixed(2)} Bs)
               </span>
             ) : (
               <span className="text-base sm:text-lg font-black text-green-800 bg-green-50 border-2 border-green-300 px-5 py-2.5 rounded-2xl shadow-xs">

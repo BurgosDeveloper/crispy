@@ -227,6 +227,8 @@ async function runTest() {
     console.log('======================================================================\n');
   } finally {
     // Limpieza de orden de prueba
+    await query(`DELETE FROM caja_chica_transactions WHERE order_id IN (SELECT id FROM orders WHERE customer_name = 'Familia Perez')`);
+    await query(`DELETE FROM order_edits WHERE order_id IN (SELECT id FROM orders WHERE customer_name = 'Familia Perez')`);
     await query(`DELETE FROM order_payments WHERE order_id LIKE 'ord-%' AND payer_name IN ('Persona 1', 'Persona 2')`);
     await query(`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE customer_name = 'Familia Perez')`);
     await query(`DELETE FROM orders WHERE customer_name = 'Familia Perez'`);

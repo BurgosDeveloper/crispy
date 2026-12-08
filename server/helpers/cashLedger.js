@@ -1,4 +1,5 @@
 const { paymentHistoryTotals } = require('./paymentLedger');
+const { roundCOP } = require('./currencyRounding');
 
 function paymentCurrency(paymentMethod) {
   if (['Efectivo COP', 'Bancolombia', 'Nequi'].includes(paymentMethod)) return 'COP';
@@ -16,7 +17,7 @@ function paymentMovementAmounts(payment) {
   if (incomeUSD === 0 && incomeCOP === 0 && incomeBs === 0 && amountPaidUSD > 0) {
     const currency = paymentCurrency(payment.payment_method);
     if (currency === 'USD') incomeUSD = amountPaidUSD;
-    if (currency === 'COP') incomeCOP = amountPaidUSD * (Number(payment.cop_rate) || 3950);
+    if (currency === 'COP') incomeCOP = roundCOP(amountPaidUSD * (Number(payment.cop_rate) || 3950));
     if (currency === 'Bs') incomeBs = amountPaidUSD * (Number(payment.bs_rate) || 36.5);
   }
 
@@ -63,7 +64,7 @@ async function insertCashMovement(client, { id, orderId, shift, type, amountUSD,
 
 async function postCompletedOrderCashMovements(client, orderId) {
   const { rows: orderRows } = await client.query(
-    `SELECT id, order_number, status, payment_status, total_usd, shift
+    `SELECT id, order_number, status, payment_status, total_usd, shift, cop_rate_at_payment
      FROM orders WHERE id = $1 FOR UPDATE`,
     [orderId]
   );
@@ -78,10 +79,13 @@ async function postCompletedOrderCashMovements(client, orderId) {
   const totalUSD = Number(order.total_usd) || 0;
   const pendingDebtUSD = Math.max(0, totalUSD - totals.paidUSD);
   const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
+  const hasCop = payments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+  const copRateOrder = Number(order.cop_rate_at_payment) || Number(payments[payments.length - 1]?.cop_rate) || 3950;
+  const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrder > 0 ? 1000 / copRateOrder : 0.05);
   const eligible = order.status === 'entregada'
     && order.payment_status === 'pagado'
-    && pendingDebtUSD <= 0.01
-    && pendingChangeUSD <= 0.01;
+    && pendingDebtUSD <= 0.05
+    && pendingChangeUSD <= maxChangeToleranceUSD;
 
   if (!eligible) {
     const deletion = await client.query(

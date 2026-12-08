@@ -182,8 +182,8 @@ module.exports = function(io) {
             error: `El vuelto en Bolívares (${localAmount.toLocaleString()} Bs ≈ $${amountUSD.toFixed(2)} USD) excede el límite permitido. Si el vuelto es en Pesos Colombianos, selecciona la moneda PESOS (COP).`,
           });
         }
-        const copToleranceUSD = currency === 'COP' && copRate > 0 ? (1000 / copRate) : 0.02;
-        if (amountUSD > pendingChangeUSD + copToleranceUSD) {
+        const changeOverpayToleranceUSD = 0.02;
+        if (amountUSD > pendingChangeUSD + changeOverpayToleranceUSD) {
           await client.query('ROLLBACK');
           client.release();
           client = null;
@@ -455,7 +455,7 @@ module.exports = function(io) {
       client = await getClient();
       await client.query('BEGIN');
       const { rows: orderRows } = await client.query(
-        `SELECT id, order_number, total_usd, shift FROM orders WHERE id = $1 FOR UPDATE`,
+        `SELECT id, order_number, total_usd, shift, cop_rate_at_payment FROM orders WHERE id = $1 FOR UPDATE`,
         [id]
       );
       const order = orderRows[0];
@@ -505,7 +505,12 @@ module.exports = function(io) {
       const total = parseFloat(order.total_usd || 0);
       const pendingDebtUSD = Math.max(0, total - newPaid);
       const pendingChangeUSD = Math.max(0, remainingTotals.tenderedUSD - total - remainingTotals.changeGivenUSD);
-      const newStatus = newPaid > 0 && pendingDebtUSD <= 0.05 && pendingChangeUSD <= 0.05 ? 'pagado' : 'no_pagado';
+      const hasCopRemaining = remainingPayments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+      const copRateRem = Number(order.cop_rate_at_payment) || 3950;
+      const maxChangeToleranceUSD = Math.max(0.05, hasCopRemaining && copRateRem > 0 ? 1000 / copRateRem : 0.05);
+      const newStatus = newPaid > 0 && pendingDebtUSD <= 0.05 && pendingChangeUSD <= maxChangeToleranceUSD
+        ? 'pagado'
+        : (newPaid > 0.05 ? 'parcial' : 'no_pagado');
 
       await client.query(`UPDATE orders SET paid_amount_usd = $1, payment_status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3`, [newPaid, newStatus, id]);
 

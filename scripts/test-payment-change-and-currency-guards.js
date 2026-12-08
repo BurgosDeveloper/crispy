@@ -8,6 +8,7 @@
 
 const { initDb, query } = require('../server/db');
 const { fetchAllOrders } = require('../server/helpers/fetchAll');
+const { roundCOP, roundChangeCOP } = require('../server/helpers/currencyRounding');
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
@@ -64,6 +65,7 @@ async function runTests() {
   let pickupOrderId = null;
   let binanceOrderId = null;
   let zelleOrderId = null;
+  const extraOrderIds = [];
   try {
     await query(`UPDATE tables_config SET status = 'libre' WHERE number = 7`);
 
@@ -187,7 +189,8 @@ async function runTests() {
     );
 
     // Ahora registrar un pago real en Pesos con excedente para generar vuelto pendiente:
-    // $14 USD * 3950 = 55,300 COP. El cliente entrega 70,000 COP (vuelto pendiente: 14,700 COP ≈ $3.72 USD).
+    // $14 USD * 3950 = 55,300 COP -> redondeo al alza al millar = 56,000 COP.
+    // El cliente entrega 70,000 COP (vuelto pendiente: 14,000 COP ≈ $3.54 USD).
     const validCopPaymentRes = await fetch(`${baseUrl}/orders/${createdOrderId}/ledger`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -201,7 +204,7 @@ async function runTests() {
     });
     const orderAfterCopPay = await validCopPaymentRes.json();
     assert(validCopPaymentRes.status === 200, 'Pago válido de 70,000 COP registrado correctamente');
-    assert(orderAfterCopPay.paymentStatus === 'parcial', 'Orden queda en estado parcial mientras falte entregar los 14,700 COP de vuelto');
+    assert(orderAfterCopPay.paymentStatus === 'parcial', 'Orden queda en estado parcial mientras falte entregar los 14,000 COP de vuelto');
 
     // Intentar registrar 5000 de vuelto dejando por error la moneda en USD:
     const badUsdChangeRes = await fetch(`${baseUrl}/orders/${createdOrderId}/ledger`, {
@@ -240,19 +243,19 @@ async function runTests() {
       `Movimiento manual de $5,000 USD en Caja Chica rechazado correctamente (HTTP 400): "${badManualCajaBody.error}"`
     );
 
-    console.log('\n✅ 5. Registrando el vuelto correcto en Pesos (14,700 COP) y finalizando comanda...');
+    console.log('\n✅ 5. Registrando el vuelto correcto en Pesos (14,000 COP) y finalizando comanda...');
     const validCopChangeRes = await fetch(`${baseUrl}/orders/${createdOrderId}/ledger`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         entryType: 'change',
         currency: 'COP',
-        amountLocal: 14700,
+        amountLocal: 14000,
         paymentMethod: 'Efectivo COP',
         payerName: 'Cliente Prueba Vueltos',
       }),
     });
-    assert(validCopChangeRes.status === 200, 'Vuelto de 14,700 COP registrado exitosamente (HTTP 200)');
+    assert(validCopChangeRes.status === 200, 'Vuelto de 14,000 COP registrado exitosamente (HTTP 200)');
 
     const finalizeRes = await fetch(`${baseUrl}/orders/${createdOrderId}/finalize`, {
       method: 'POST',
@@ -265,7 +268,7 @@ async function runTests() {
     const { rows: cajaRows } = await query(`SELECT * FROM caja_chica_transactions WHERE order_id = $1`, [createdOrderId]);
     const ingresosCOP = cajaRows.filter((r) => r.type === 'ingreso').reduce((s, r) => s + Number(r.amount_cop), 0);
     const egresosCOP = cajaRows.filter((r) => r.type === 'egreso').reduce((s, r) => s + Number(r.amount_cop), 0);
-    assert(ingresosCOP === 70000 && egresosCOP === 14700 && (ingresosCOP - egresosCOP) === 55300, 'Contabilidad en Caja Chica exacta: +70,000 COP ingreso, -14,700 COP vuelto = +55,300 COP netos ($14.00 USD)');
+    assert(ingresosCOP === 70000 && egresosCOP === 14000 && (ingresosCOP - egresosCOP) === 56000, 'Contabilidad en Caja Chica exacta: +70,000 COP ingreso, -14,000 COP vuelto = +56,000 COP netos (redondeo al alza COP exacto)');
 
     console.log('\n🔄 6. Probando Reactivación de Mesa #7 ya cuadrada y cierre con botón Entregar...');
     const reopenRes = await fetch(`${baseUrl}/orders/${createdOrderId}/reopen`, {
@@ -615,9 +618,232 @@ async function runTests() {
     });
     console.log('   PIN restablecido a "123456" para operación estándar');
 
+    console.log('\n💰 11. [REDONDEO COP AL MILLAR EN CUENTAS Y BAJADA AL MILLAR EXACTO EN VUELTOS COP] Validando contabilidad completa...');
+    const { rows: activeRateRows } = await query(`SELECT cop_rate, bs_rate FROM shift_exchange_rates WHERE shift = 'ambos'`);
+    const activeCopRate = Number(activeRateRows[0]?.cop_rate) || 3950;
+    const activeBsRate = Number(activeRateRows[0]?.bs_rate) || 36.5;
+
+    // 11A: Cuenta cuya conversión bruta cae en ~13,200 y ~13,500 COP -> ambas suben a 14,000 COP
+    const usd13200 = Number((13200 / activeCopRate).toFixed(2));
+    const usd13500 = Number((13500 / activeCopRate).toFixed(2));
+    assert(roundCOP(usd13200 * activeCopRate) === 14000, `Cuenta ~13,200 COP ($${usd13200} USD * ${activeCopRate}) redondea al alza a 14,000 COP`);
+    assert(roundCOP(usd13500 * activeCopRate) === 14000, `Cuenta ~13,500 COP ($${usd13500} USD * ${activeCopRate}) redondea al alza a 14,000 COP`);
+
+    const createCopCeilRes = await fetch(`${baseUrl}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'pickup',
+        customerName: 'Cliente COP Ceil 13200',
+        items: [{ productId: 'prod-bistro', productName: 'BISTRO', price: usd13200, quantity: 1 }],
+        totalUSD: usd13200,
+      }),
+    });
+    const copCeilOrd = await createCopCeilRes.json();
+    extraOrderIds.push(copCeilOrd.id);
+    assert(createCopCeilRes.status === 201 && Boolean(copCeilOrd.id), `Orden de $${usd13200} USD (~13,200 COP) creada`);
+
+    const pay14kRes = await fetch(`${baseUrl}/orders/${copCeilOrd.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'payment',
+        currency: 'COP',
+        amountLocal: 14000,
+        paymentMethod: 'Efectivo COP',
+        payerName: 'Cliente COP Ceil 13200',
+      }),
+    });
+    const copCeilAfterPay = await pay14kRes.json();
+    assert(pay14kRes.status === 200 && copCeilAfterPay.paymentStatus === 'pagado' && copCeilAfterPay.pendingChangeUSD === 0,
+      'Pagar 14,000 COP cubre al 100% la cuenta (~13,200 COP -> 14,000 COP) sin vuelto pendiente');
+
+    const deliverCeilRes = await fetch(`${baseUrl}/orders/${copCeilOrd.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'entregada' }),
+    });
+    assert(deliverCeilRes.status === 200, 'Comanda ~13,200 COP pagada en 14,000 COP entregada sin errores');
+    const { rows: ceilCajaRows } = await query(`SELECT * FROM caja_chica_transactions WHERE order_id = $1`, [copCeilOrd.id]);
+    assert(
+      ceilCajaRows.length === 1 && ceilCajaRows[0].type === 'ingreso' && Number(ceilCajaRows[0].amount_cop) === 14000,
+      'Caja Chica registró ingreso exacto de +14,000 COP'
+    );
+
+    // 11B: Pago en USD ($20) con vuelto bruto ~13,900 COP -> vuelto en COP baja a 13,000 COP y Caja Chica postea completo
+    const usdFor13900Change = Number((20 - (13900 / activeCopRate)).toFixed(2));
+    const expectedRawChange13900 = (20 - usdFor13900Change) * activeCopRate;
+    const flooredChange13900 = roundChangeCOP(expectedRawChange13900);
+    assert(flooredChange13900 === 13000, `Vuelto ~13,900 COP (${expectedRawChange13900.toFixed(0)} COP) baja a 13,000 COP`);
+
+    const createUsdCopChange1Res = await fetch(`${baseUrl}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'pickup',
+        customerName: 'Cliente Vuelto 13900 COP',
+        items: [{ productId: 'prod-bistro', productName: 'BISTRO', price: usdFor13900Change, quantity: 1 }],
+        totalUSD: usdFor13900Change,
+      }),
+    });
+    const usdCopOrd1 = await createUsdCopChange1Res.json();
+    extraOrderIds.push(usdCopOrd1.id);
+    assert(createUsdCopChange1Res.status === 201 && Boolean(usdCopOrd1.id), `Orden de $${usdFor13900Change} USD creada para vuelto ~13,900 COP`);
+
+    await fetch(`${baseUrl}/orders/${usdCopOrd1.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'payment',
+        currency: 'USD',
+        amountLocal: 20,
+        paymentMethod: 'Efectivo USD',
+        payerName: 'Cliente Vuelto 13900 COP',
+      }),
+    });
+
+    const overChangeRes = await fetch(`${baseUrl}/orders/${usdCopOrd1.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'change',
+        currency: 'COP',
+        amountLocal: 14000,
+        paymentMethod: 'Efectivo COP',
+        payerName: 'Cliente Vuelto 13900 COP',
+      }),
+    });
+    assert(overChangeRes.status === 400, 'Bloqueado (HTTP 400) intentar dar vuelto al alza (14,000 COP cuando corresponden 13,900 -> 13,000 COP)');
+
+    const floorChangeRes1 = await fetch(`${baseUrl}/orders/${usdCopOrd1.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'change',
+        currency: 'COP',
+        amountLocal: 13000,
+        paymentMethod: 'Efectivo COP',
+        payerName: 'Cliente Vuelto 13900 COP',
+      }),
+    });
+    const afterFloorChange1 = await floorChangeRes1.json();
+    assert(floorChangeRes1.status === 200 && afterFloorChange1.paymentStatus === 'pagado' && afterFloorChange1.pendingChangeUSD === 0,
+      'Vuelto bajado a 13,000 COP salda la orden a "pagado" sin residuo bloqueado');
+
+    const finalizeFloor1 = await fetch(`${baseUrl}/orders/${usdCopOrd1.id}/finalize`, { method: 'POST' });
+    assert(finalizeFloor1.status === 200, 'Orden finalizada correctamente con vuelto bajado a 13,000 COP');
+    const deliverFloor1 = await fetch(`${baseUrl}/orders/${usdCopOrd1.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'entregada' }),
+    });
+    assert(deliverFloor1.status === 200, 'Orden entregada correctamente tras vuelto COP redondeado a la baja');
+
+    const { rows: floor1CajaRows } = await query(`SELECT * FROM caja_chica_transactions WHERE order_id = $1`, [usdCopOrd1.id]);
+    const floor1Ing = floor1CajaRows.find((r) => r.type === 'ingreso' && r.payment_method === 'Efectivo USD');
+    const floor1Egr = floor1CajaRows.find((r) => r.type === 'egreso' && r.payment_method === 'Efectivo COP');
+    assert(
+      Boolean(floor1Ing) && Number(floor1Ing.amount_usd) === 20 && Boolean(floor1Egr) && Number(floor1Egr.amount_cop) === 13000,
+      'Caja Chica registró completo +$20.00 USD ingreso y -13,000 COP vuelto sin atasco por diferencial < 1,000 COP'
+    );
+
+    // 11C: Pago en USD ($20) con vuelto bruto ~13,200 COP -> vuelto en COP baja a 13,000 COP y cierra limpio
+    const usdFor13200Change = Number((20 - (13200 / activeCopRate)).toFixed(2));
+    assert(roundChangeCOP((20 - usdFor13200Change) * activeCopRate) === 13000, 'Vuelto ~13,200 COP baja a 13,000 COP');
+
+    const createUsdCopChange2Res = await fetch(`${baseUrl}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'pickup',
+        customerName: 'Cliente Vuelto 13200 COP',
+        items: [{ productId: 'prod-bistro', productName: 'BISTRO', price: usdFor13200Change, quantity: 1 }],
+        totalUSD: usdFor13200Change,
+      }),
+    });
+    const usdCopOrd2 = await createUsdCopChange2Res.json();
+    extraOrderIds.push(usdCopOrd2.id);
+
+    await fetch(`${baseUrl}/orders/${usdCopOrd2.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'payment',
+        currency: 'USD',
+        amountLocal: 20,
+        paymentMethod: 'Efectivo USD',
+        payerName: 'Cliente Vuelto 13200 COP',
+      }),
+    });
+    const floorChangeRes2 = await fetch(`${baseUrl}/orders/${usdCopOrd2.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'change',
+        currency: 'COP',
+        amountLocal: 13000,
+        paymentMethod: 'Efectivo COP',
+        payerName: 'Cliente Vuelto 13200 COP',
+      }),
+    });
+    const afterFloorChange2 = await floorChangeRes2.json();
+    assert(floorChangeRes2.status === 200 && afterFloorChange2.paymentStatus === 'pagado', 'Vuelto de ~13,200 COP entregado en 13,000 COP salda a "pagado"');
+    const deliverFloor2 = await fetch(`${baseUrl}/orders/${usdCopOrd2.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'entregada' }),
+    });
+    assert(deliverFloor2.status === 200, 'Orden ~13,200 COP vuelto entregada correctamente');
+    const { rows: floor2CajaRows } = await query(`SELECT * FROM caja_chica_transactions WHERE order_id = $1`, [usdCopOrd2.id]);
+    assert(
+      floor2CajaRows.some((r) => r.type === 'ingreso' && Number(r.amount_usd) === 20) &&
+      floor2CajaRows.some((r) => r.type === 'egreso' && Number(r.amount_cop) === 13000),
+      'Caja Chica registró exacto +$20 USD y -13,000 COP para vuelto ~13,200 COP'
+    );
+
+    // 11D: USD y Bolívares mantienen decimales exactos sin alteración
+    const bsOrderRes = await fetch(`${baseUrl}/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'pickup',
+        customerName: 'Cliente Bs Decimales Exactos',
+        items: [{ productId: 'prod-bistro', productName: 'BISTRO', price: 10, quantity: 1 }],
+        totalUSD: 10,
+      }),
+    });
+    const bsOrd = await bsOrderRes.json();
+    extraOrderIds.push(bsOrd.id);
+
+    const paidBs = Number((10 * activeBsRate + 25.37).toFixed(2));
+    await fetch(`${baseUrl}/orders/${bsOrd.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'payment',
+        currency: 'Bs',
+        amountLocal: paidBs,
+        paymentMethod: 'Pago Móvil',
+        payerName: 'Cliente Bs Decimales Exactos',
+      }),
+    });
+    const bsChangeRes = await fetch(`${baseUrl}/orders/${bsOrd.id}/ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entryType: 'change',
+        currency: 'Bs',
+        amountLocal: 25.37,
+        paymentMethod: 'Pago Móvil',
+        payerName: 'Cliente Bs Decimales Exactos',
+      }),
+    });
+    const afterBsChange = await bsChangeRes.json();
+    assert(bsChangeRes.status === 200 && afterBsChange.paymentStatus === 'pagado', 'Vuelto exacto con 2 decimales en Bolívares (25.37 Bs) cuadra al 100% sin alteración');
+
     console.log(`\n🎉 TODAS LAS PRUEBAS PASARON EXITOSAMENTE (${passed}/${total})`);
   } finally {
-    for (const oid of [createdOrderId, deliveryOrderId, pickupOrderId, binanceOrderId, zelleOrderId].filter(Boolean)) {
+    for (const oid of [createdOrderId, deliveryOrderId, pickupOrderId, binanceOrderId, zelleOrderId, ...extraOrderIds].filter(Boolean)) {
       await query(`DELETE FROM caja_chica_transactions WHERE order_id = $1`, [oid]);
       await query(`DELETE FROM order_edits WHERE order_id = $1`, [oid]);
       await query(`DELETE FROM order_payments WHERE order_id = $1`, [oid]);

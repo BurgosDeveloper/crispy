@@ -1,9 +1,7 @@
 import { Order } from '../data/mockData';
+import { roundCOP } from './currencyRounding';
 
-export function roundCOP(value: number): number {
-  if (!value || value <= 0) return 0;
-  return Math.round(value / 100) * 100;
-}
+export { roundCOP };
 
 /**
  * Calcula el vuelto pendiente por entregar (en USD) de una comanda,
