@@ -79,13 +79,10 @@ async function postCompletedOrderCashMovements(client, orderId) {
   const totalUSD = Number(order.total_usd) || 0;
   const pendingDebtUSD = Math.max(0, totalUSD - totals.paidUSD);
   const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
-  const hasCop = payments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
-  const copRateOrder = Number(order.cop_rate_at_payment) || Number(payments[payments.length - 1]?.cop_rate) || 3950;
-  const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrder > 0 ? 1000 / copRateOrder : 0.05);
   const eligible = order.status === 'entregada'
     && order.payment_status === 'pagado'
     && pendingDebtUSD <= 0.05
-    && pendingChangeUSD <= maxChangeToleranceUSD;
+    && pendingChangeUSD <= 0.05;
 
   if (!eligible) {
     const deletion = await client.query(

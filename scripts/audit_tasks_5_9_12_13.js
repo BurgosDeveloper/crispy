@@ -7,8 +7,8 @@ async function runAudit() {
   console.log(' 🍔 AUDITORÍA INTEGRAL DE TAREAS 5, 9, 12 Y 13');
   console.log('============================================================');
 
-  // 1. Validar Tarea 13: Redondeo Comercial Contable (cuentas al alza al millar, vueltos COP a la baja al millar exacto)
-  console.log('\n[1] VALIDANDO TAREA 13: Redondeo comercial contable (COP al millar superior en cobros / inferior en vueltos)');
+  // 1. Validar Tarea 13: Redondeo Comercial Contable (cuentas al alza al millar, vueltos COP exactos según tasa)
+  console.log('\n[1] VALIDANDO TAREA 13: Redondeo comercial contable (COP al millar en cobros / vueltos exactos sin redondear)');
   const testCases = [
     { input: 13100, expected: 14000, desc: '13,100 COP -> 14,000 COP (residuo 100 sube a 1,000)' },
     { input: 13200, expected: 14000, desc: '13,200 COP -> 14,000 COP (residuo 200 sube a 1,000)' },
@@ -31,12 +31,14 @@ async function runAudit() {
   }
 
   const changeTestCases = [
-    { input: 13900, expected: 13000, desc: 'Vuelto 13,900 COP -> 13,000 COP (baja al millar exacto)' },
-    { input: 13500, expected: 13000, desc: 'Vuelto 13,500 COP -> 13,000 COP (baja al millar exacto)' },
-    { input: 13200, expected: 13000, desc: 'Vuelto 13,200 COP -> 13,000 COP (baja al millar exacto)' },
-    { input: 13000, expected: 13000, desc: 'Vuelto 13,000 COP -> 13,000 COP (múltiplo exacto)' },
-    { input: (14000 / 3950) * 3950, expected: 14000, desc: 'Vuelto (14,000/3,950)*3,950 COP -> 14,000 COP (sin caída por IEEE-754)' },
-    { input: 900,   expected: 0,     desc: 'Vuelto 900 COP -> 0 COP (menor de 1,000 baja a 0)' },
+    { input: 13904, expected: 13904, desc: 'Vuelto exacto 13,904 COP -> 13,904 COP (sin redondear al millar)' },
+    { input: 13900, expected: 13900, desc: 'Vuelto exacto 13,900 COP -> 13,900 COP (sin redondear al millar)' },
+    { input: 13500, expected: 13500, desc: 'Vuelto exacto 13,500 COP -> 13,500 COP (sin redondear al millar)' },
+    { input: 13200, expected: 13200, desc: 'Vuelto exacto 13,200 COP -> 13,200 COP (sin redondear al millar)' },
+    { input: 13232.5, expected: 13233, desc: 'Vuelto exacto 13,232.5 COP -> 13,233 COP (peso exacto por tasa)' },
+    { input: 13000, expected: 13000, desc: 'Vuelto exacto 13,000 COP -> 13,000 COP' },
+    { input: (14000 / 3950) * 3950, expected: 14000, desc: 'Vuelto (14,000/3,950)*3,950 COP -> 14,000 COP (sin desvío flotante)' },
+    { input: 790,   expected: 790,   desc: 'Vuelto exacto 790 COP -> 790 COP (sin redondear a 0)' },
     { input: 0,     expected: 0,     desc: 'Vuelto 0 COP -> 0 COP' },
   ];
   for (const tc of changeTestCases) {

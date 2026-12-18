@@ -15,9 +15,7 @@ export function getOrderPendingChangeUSD(
     return 0;
   }
   const history = ord.paymentHistory || [];
-  const rateCOPOrd = ord.copRateAtPayment || fallbackRates?.COP || 3950;
-  const hasCop = history.some((p) => (p.cashTenderedCOP || 0) > 0 || (p.changeGivenCOP || 0) > 0);
-  const maxTol = Math.max(0.05, hasCop && rateCOPOrd > 0 ? 1000 / rateCOPOrd : 0.05);
+  const maxTol = 0.05;
 
   if (history.length === 0) {
     return typeof ord.pendingChangeUSD === 'number' && ord.pendingChangeUSD > maxTol

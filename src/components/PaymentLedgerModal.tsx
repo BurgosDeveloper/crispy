@@ -217,23 +217,16 @@ export const PaymentLedgerModal: React.FC<PaymentLedgerModalProps> = ({
 
   const pendingDebtUSD = Math.max(0, scopeTotalUSD - paidUSD);
   const rawPendingChangeUSD = Math.max(0, tenderedUSD - scopeTotalUSD - changeGivenUSD);
+  const pendingChangeUSD = rawPendingChangeUSD > 0.01 ? rawPendingChangeUSD : 0;
 
   const fullOrderTotalUSD = liveOrder?.totalUSD ?? order?.totalUSD ?? 0;
   const fullOrderPaidUSD = history.reduce((total, item) => total + (item.amountPaidUSD || 0), 0);
   const fullOrderTenderedUSD = history.reduce((total, item) => total + getEntryTenderedUSD(item), 0);
   const fullOrderChangeUSD = history.reduce((total, item) => total + getEntryChangeUSD(item), 0);
 
-  const copToleranceUSD = exchangeRates.COP > 0 ? (1000 / exchangeRates.COP) : 0.05;
-  const hasCopInScope = scopedHistory.some((p) => (p.cashTenderedCOP || 0) > 0 || (p.changeGivenCOP || 0) > 0);
-  const hasCopInFullOrder = history.some((p) => (p.cashTenderedCOP || 0) > 0 || (p.changeGivenCOP || 0) > 0);
-  const scopeChangeToleranceUSD = hasCopInScope ? Math.max(0.01, copToleranceUSD) : 0.01;
-  const fullChangeToleranceUSD = hasCopInFullOrder ? Math.max(0.05, copToleranceUSD) : 0.05;
-
-  const pendingChangeUSD = rawPendingChangeUSD > scopeChangeToleranceUSD ? rawPendingChangeUSD : 0;
-
   const isReadyToClose =
     Math.max(0, fullOrderTotalUSD - fullOrderPaidUSD) <= 0.05 &&
-    Math.max(0, fullOrderTenderedUSD - fullOrderTotalUSD - fullOrderChangeUSD) <= fullChangeToleranceUSD;
+    Math.max(0, fullOrderTenderedUSD - fullOrderTotalUSD - fullOrderChangeUSD) <= 0.05;
   const isScopeSettled = pendingDebtUSD <= 0.01 && pendingChangeUSD <= 0.01;
   const entryUSD = asUSD(Number(amountLocal) || 0, currency, exchangeRates.COP, exchangeRates.Bs);
 

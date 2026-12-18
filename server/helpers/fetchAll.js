@@ -52,9 +52,7 @@ async function fetchAllOrders() {
     const totals = paymentHistoryTotals(orderRawPayments);
     const totalUSD = parseFloat(ord.total_usd) || 0;
     const rawPaidUSD = parseFloat(ord.paid_amount_usd) || 0;
-    const copRateOrd = parseFloat(ord.cop_rate_at_payment) || 3950;
-    const hasCop = orderRawPayments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
-    const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
+    const maxChangeToleranceUSD = 0.05;
     const isAlreadyClosedPaid = Boolean(ord.archived_at) || (ord.status === 'entregada' && ord.payment_status === 'pagado');
     const pendingChangeUSD = isAlreadyClosedPaid ? 0 : Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
     const hasPendingChange = !isAlreadyClosedPaid && pendingChangeUSD > maxChangeToleranceUSD;

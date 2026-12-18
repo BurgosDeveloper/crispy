@@ -286,9 +286,7 @@ module.exports = function(io) {
         const totals = paymentHistoryTotals(rawOrderPayments);
         const totalUSD = parseFloat(ord.total_usd) || 0;
         const rawPaidUSD = parseFloat(ord.paid_amount_usd) || 0;
-        const copRateOrd = parseFloat(ord.cop_rate_at_payment) || 3950;
-        const hasCop = rawOrderPayments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
-        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
+        const maxChangeToleranceUSD = 0.05;
         const isAlreadyClosedPaid = Boolean(ord.archived_at) || (ord.status === 'entregada' && ord.payment_status === 'pagado');
         const pendingChangeUSD = isAlreadyClosedPaid ? 0 : Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
         const hasPendingChange = !isAlreadyClosedPaid && pendingChangeUSD > maxChangeToleranceUSD;
@@ -562,9 +560,7 @@ module.exports = function(io) {
         const totalUSD = Number(ord.total_usd) || 0;
         const currentPaidUSD = Number(ord.paid_amount_usd) || 0;
         const effectivePaid = Math.max(totals.paidUSD, currentPaidUSD);
-        const copRateOrd = Number(ord.cop_rate_at_payment) || 3950;
-        const hasCop = paymentRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
-        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
+        const maxChangeToleranceUSD = 0.05;
         const pendingDebtUSD = Math.max(0, totalUSD - effectivePaid);
         const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
 
@@ -1035,9 +1031,7 @@ module.exports = function(io) {
         );
       } else {
         const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
-        const hasCop = paymentRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
-        const copRateOrd = Number(ord.cop_rate_at_payment) || Number(paymentRows[paymentRows.length - 1]?.cop_rate) || 3950;
-        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
+        const maxChangeToleranceUSD = 0.05;
         if (effectivePaid >= (totalUSD - 0.05) && effectivePaid > 0 && pendingChangeUSD <= maxChangeToleranceUSD) {
           nextPaymentStatus = 'pagado';
           nextPaidAmount = Math.min(effectivePaid, totalUSD);
