@@ -3,9 +3,10 @@
  *
  * Reglas de Moneda:
  * - COP (Pesos Colombianos):
- *   - Cobros / Precios / Cuentas (`roundCOP`): Todo residuo distinto de cero (1 a 999 COP)
- *     se redondea SIEMPRE hacia arriba al siguiente múltiplo exacto de 1.000 COP
- *     (ej. 13.200 -> 14.000, 13.500 -> 14.000, 13.000 -> 13.000).
+ *   - Cobros / Precios / Cuentas (`roundCOP`): Redondeo comercial en tramos de 500 COP:
+ *     - Residuo 1 a 500 COP -> sube hasta 500 COP (ej. 13.100..13.500 -> 13.500).
+ *     - Residuo > 500 COP -> sube hasta 1.000 COP (ej. 13.600..14.000 -> 14.000).
+ *     - Múltiplos exactos de 500 y 1.000 se mantienen iguales (ej. 13.000, 13.500, 14.000).
  *   - Vueltos en COP (`roundChangeCOP`): Sin redondeo; devuelve el valor exacto en pesos
  *     calculado según la tasa (ej. 13.904 -> 13.904, 13.232,5 -> 13.233, 790 -> 790).
  * - Bs (Bolívares Digitales / Físicos): Precisión contable estricta de 2 decimales.
@@ -17,7 +18,7 @@ export function roundCOP(amountCOP: number): number {
   if (!num || num <= 0 || Number.isNaN(num)) return 0;
   const clean = Math.round(num * 100) / 100;
   if (clean <= 0) return 0;
-  return Math.ceil(clean / 1000) * 1000;
+  return Math.ceil(clean / 500) * 500;
 }
 
 export function roundChangeCOP(amountCOP: number): number {

@@ -48,7 +48,7 @@ function paymentHistoryTotals(payments) {
 
     if (cashCOP > 0) {
       if (paidUSD > 0 && copRate > 0) {
-        // En cobros COP cualquier residuo > 0 sube siempre al siguiente múltiplo de 1.000 COP. El exceso sobre el cobro redondeado es el vuelto exacto.
+        // En cobros COP se redondea en tramos de 500 COP (residuo 1..500 -> 500 COP, > 500 -> 1.000 COP). El exceso sobre el cobro redondeado es el vuelto exacto.
         const requiredCOP = roundCOP(paidUSD * copRate);
         const excessCOP = Math.max(0, cashCOP - requiredCOP);
         tenderedUSD += paidUSD + (excessCOP / copRate);

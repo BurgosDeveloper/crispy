@@ -7,19 +7,29 @@ async function runAudit() {
   console.log(' 🍔 AUDITORÍA INTEGRAL DE TAREAS 5, 9, 12 Y 13');
   console.log('============================================================');
 
-  // 1. Validar Tarea 13: Redondeo Comercial Contable (cuentas al alza al millar, vueltos COP exactos según tasa)
-  console.log('\n[1] VALIDANDO TAREA 13: Redondeo comercial contable (COP al millar en cobros / vueltos exactos sin redondear)');
+  // 1. Validar Tarea 13: Redondeo Comercial Contable (tramos de 500 COP en cobros, vueltos COP exactos según tasa)
+  console.log('\n[1] VALIDANDO TAREA 13: Redondeo comercial contable (100-500 -> 500, 600-1000 -> 1000 en cobros / vueltos exactos sin redondear)');
   const testCases = [
-    { input: 13100, expected: 14000, desc: '13,100 COP -> 14,000 COP (residuo 100 sube a 1,000)' },
-    { input: 13200, expected: 14000, desc: '13,200 COP -> 14,000 COP (residuo 200 sube a 1,000)' },
-    { input: 13500, expected: 14000, desc: '13,500 COP -> 14,000 COP (residuo 500 sube a 1,000)' },
+    { input: 13000, expected: 13000, desc: '13,000 COP -> 13,000 COP (múltiplo exacto)' },
+    { input: 13100, expected: 13500, desc: '13,100 COP -> 13,500 COP (residuo 100 sube a 500)' },
+    { input: 13200, expected: 13500, desc: '13,200 COP -> 13,500 COP (residuo 200 sube a 500)' },
+    { input: 13300, expected: 13500, desc: '13,300 COP -> 13,500 COP (residuo 300 sube a 500)' },
+    { input: 13400, expected: 13500, desc: '13,400 COP -> 13,500 COP (residuo 400 sube a 500)' },
+    { input: 13500, expected: 13500, desc: '13,500 COP -> 13,500 COP (residuo 500 queda en 500)' },
+    { input: 13500.000000000002, expected: 13500, desc: '13,500.000000000002 COP -> 13,500 COP (sin ruido flotante)' },
+    { input: 13600, expected: 14000, desc: '13,600 COP -> 14,000 COP (residuo 600 sube a 1,000)' },
+    { input: 13700, expected: 14000, desc: '13,700 COP -> 14,000 COP (residuo 700 sube a 1,000)' },
     { input: 13825, expected: 14000, desc: '13,825 COP -> 14,000 COP (residuo 825 sube a 1,000)' },
-    { input: 39500, expected: 40000, desc: '39,500 COP -> 40,000 COP (residuo 500 sube a 1,000)' },
-    { input: 39600, expected: 40000, desc: '39,600 COP -> 40,000 COP (residuo 600 sube a 1,000)' },
-    { input: 40000, expected: 40000, desc: '40,000 COP -> 40,000 COP (múltiplo exacto)' },
+    { input: 13900, expected: 14000, desc: '13,900 COP -> 14,000 COP (residuo 900 sube a 1,000)' },
+    { input: 14000, expected: 14000, desc: '14,000 COP -> 14,000 COP (múltiplo exacto)' },
     { input: 14000.000000000002, expected: 14000, desc: '14,000.000000000002 COP -> 14,000 COP (sin ruido flotante)' },
+    { input: 39500, expected: 39500, desc: '39,500 COP -> 39,500 COP (múltiplo exacto de 500)' },
+    { input: 39600, expected: 40000, desc: '39,600 COP -> 40,000 COP (residuo 600 sube a 1,000)' },
+    { input: 55300, expected: 55500, desc: '55,300 COP -> 55,500 COP (residuo 300 sube a 500)' },
     { input: 3950,  expected: 4000,  desc: '3,950 COP -> 4,000 COP (residuo 950 sube a 1,000)' },
-    { input: 100,   expected: 1000,  desc: '100 COP -> 1,000 COP (mínimo positivo con residuo sube a 1,000)' },
+    { input: 100,   expected: 500,   desc: '100 COP -> 500 COP (mínimo positivo con residuo <= 500)' },
+    { input: 500,   expected: 500,   desc: '500 COP -> 500 COP (exacto)' },
+    { input: 501,   expected: 1000,  desc: '501 COP -> 1,000 COP (residuo > 500 sube a 1,000)' },
     { input: 0,     expected: 0,     desc: '0 COP -> 0 COP' },
   ];
   let allRoundPassed = true;

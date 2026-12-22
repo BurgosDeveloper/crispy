@@ -1,6 +1,6 @@
 /**
  * Redondeo Comercial Contable para Crispy Burger POS Backend
- * - roundCOP (cuentas/cobros COP): Todo residuo > 0 sube siempre al siguiente múltiplo de 1.000 COP.
+ * - roundCOP (cuentas/cobros COP): Tramos de 500 COP (residuo 1..500 -> 500, residuo > 500 -> 1.000).
  * - roundChangeCOP (vueltos COP): Exacto calculado según la tasa (sin redondear al millar).
  */
 
@@ -9,7 +9,7 @@ function roundCOP(amountCOP) {
   if (!num || num <= 0 || isNaN(num)) return 0;
   const clean = Math.round(num * 100) / 100;
   if (clean <= 0) return 0;
-  return Math.ceil(clean / 1000) * 1000;
+  return Math.ceil(clean / 500) * 500;
 }
 
 function roundChangeCOP(amountCOP) {
